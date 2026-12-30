@@ -35,6 +35,7 @@ import type {
   PaymentMethod,
   Ride,
   RideOffer,
+  RideStop,
   ServiceType,
   Vehicle,
 } from "@vekto/shared";
@@ -131,7 +132,8 @@ export function PassengerRideExperience({
   const routeCyan = g.color_ruta || "#0EA5E9";
   const presets = useMemo(() => getCityPresets(city), [city]);
 
-  const [pinMode, setPinMode] = useState<"ORIGEN" | "DESTINO">("ORIGEN");
+  type RouteTarget = "ORIGEN" | "STOP_0" | "STOP_1" | "DESTINO";
+  const [pinMode, setPinMode] = useState<RouteTarget>("ORIGEN");
   const defaultOrigin = presets[1] || presets[0];
   const defaultDest = presets[0];
   const [origin, setOrigin] = useState({
@@ -143,6 +145,7 @@ export function PassengerRideExperience({
     passenger.direcciones_favoritas[0]?.referencia ||
       `${defaultOrigin.label} — ${defaultOrigin.ref}`
   );
+  const [stops, setStops] = useState<RideStop[]>([]);
   const [destination, setDestination] = useState({
     lat: defaultDest.lat,
     lng: defaultDest.lng,
@@ -150,11 +153,11 @@ export function PassengerRideExperience({
   });
   const [destRef, setDestRef] = useState(defaultDest.ref);
 
-  // GPS real del usuario + búsqueda inteligente por cercanía y palabra
+  // GPS real del usuario + búsqueda inteligente de comercios por cercanía y palabra
   const [userGps, setUserGps] = useState<{ lat: number; lng: number } | null>(null);
   const [locatingGps, setLocatingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState("");
-  const [activeSearchField, setActiveSearchField] = useState<"ORIGEN" | "DESTINO" | null>(null);
+  const [activeSearchField, setActiveSearchField] = useState<RouteTarget | null>(null);
   const [remotePlaces, setRemotePlaces] = useState<LandmarkSearchResult[]>([]);
   const [searchingRemote, setSearchingRemote] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -215,12 +218,16 @@ export function PassengerRideExperience({
     [userGps, origin.lat, origin.lng]
   );
 
-  // Coincidencias instantáneas locales (por palabra y ordenadas por cercanía real)
+  // Coincidencias instantáneas locales (comercios + puntos conocidos ordenados por cercanía real)
   const activeQuery =
     activeSearchField === "ORIGEN"
       ? originRef
       : activeSearchField === "DESTINO"
       ? destination.direccion
+      : activeSearchField === "STOP_0"
+      ? stops[0]?.direccion || ""
+      : activeSearchField === "STOP_1"
+      ? stops[1]?.direccion || ""
       : "";
 
   const localPlaceMatches = useMemo(() => {
@@ -230,14 +237,14 @@ export function PassengerRideExperience({
       ciudadId: city.ciudad_id,
       refLat: proximityRef.lat,
       refLng: proximityRef.lng,
-      limit: 6,
+      limit: 8,
     });
   }, [activeSearchField, activeQuery, city.ciudad_id, proximityRef.lat, proximityRef.lng]);
 
-  // Búsqueda online complementaria en OpenStreetMap Nominatim (Nicaragua) con debounce
+  // Búsqueda online en paralelo (Photon + OSM Nominatim + Google Places si configurado) con debounce
   useEffect(() => {
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-    if (!activeSearchField || activeQuery.trim().length < 3) {
+    if (!activeSearchField || activeQuery.trim().length < 2) {
       setRemotePlaces([]);
       setSearchingRemote(false);
       return;
@@ -281,14 +288,14 @@ export function PassengerRideExperience({
       } finally {
         setSearchingRemote(false);
       }
-    }, 320);
+    }, 280);
 
     return () => {
       if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     };
   }, [activeSearchField, activeQuery, proximityRef.lat, proximityRef.lng, city.ciudad_id, city.nombre_ciudad]);
 
-  // Combinar sugerencias locales + Nominatim deduplicadas y ordenadas por cercanía
+  // Combinar sugerencias locales + comercios online deduplicados y ordenados por cercanía
   const mergedSuggestions = useMemo(() => {
     const seen = new Set<string>();
     const combined: LandmarkSearchResult[] = [];
@@ -298,34 +305,44 @@ export function PassengerRideExperience({
       seen.add(key);
       combined.push(item);
     }
-    return combined.slice(0, 8);
+    combined.sort((a, b) => a.distancia_km - b.distancia_km);
+    return combined.slice(0, 10);
   }, [localPlaceMatches, remotePlaces]);
 
-  // Resolver coordenadas (por GPS o al mover el pin manualmente) a punto de referencia conocido + calle real
+  // Resolver coordenadas (por GPS o al mover un pin manualmente) a punto de referencia + calle real
   const resolveCoordsToAddress = useCallback(
-    async (lat: number, lng: number, target: "ORIGEN" | "DESTINO", fromGps = false) => {
+    async (lat: number, lng: number, target: RouteTarget, fromGps = false) => {
       const nearest = findNearestLandmark(lat, lng, city.ciudad_id);
       const nearText =
         nearest && nearest.distancia_km <= 0.8
           ? `Cerca de ${nearest.nombre} (${formatProximityLabel(nearest.distancia_km)})`
           : "";
 
-      // Mostrar inmediatamente el punto de referencia cercano mientras llega reverse-geocode
-      if (target === "ORIGEN") {
-        setOrigin({
-          lat,
-          lng,
-          direccion: nearText || (fromGps ? "Mi ubicación GPS exacta" : `Pin en ${city.nombre_ciudad}`),
-        });
-        if (nearText) setOriginRef(nearText);
-      } else {
-        setDestination({
-          lat,
-          lng,
-          direccion: nearText || `Destino marcado en ${city.nombre_ciudad}`,
-        });
-        if (nearText) setDestRef(nearText);
-      }
+      const applyLabel = (label: string, refText: string) => {
+        if (target === "ORIGEN") {
+          setOrigin({ lat, lng, direccion: label });
+          if (refText) setOriginRef(refText);
+        } else if (target === "DESTINO") {
+          setDestination({ lat, lng, direccion: label });
+          if (refText) setDestRef(refText);
+        } else {
+          const idx = target === "STOP_0" ? 0 : 1;
+          setStops((prev) =>
+            prev.map((s, i) => (i === idx ? { ...s, lat, lng, direccion: label, referencia: refText || label } : s))
+          );
+        }
+      };
+
+      const initialLabel =
+        nearText ||
+        (fromGps
+          ? "Mi ubicación GPS exacta"
+          : target === "ORIGEN"
+          ? `Recogida en ${city.nombre_ciudad}`
+          : target === "DESTINO"
+          ? `Destino marcado en ${city.nombre_ciudad}`
+          : `Parada en ${city.nombre_ciudad}`);
+      applyLabel(initialLabel, nearText);
 
       try {
         const res = await fetch(`/api/places?reverse=1&lat=${lat}&lng=${lng}`);
@@ -333,20 +350,40 @@ export function PassengerRideExperience({
         const data = (await res.json()) as { label?: string };
         const streetLabel = (data.label || "").trim();
         if (!streetLabel) return;
-        const finalLabel = nearText ? `${nearText} · ${streetLabel}` : streetLabel;
-        if (target === "ORIGEN") {
-          setOrigin({ lat, lng, direccion: streetLabel });
-          setOriginRef(finalLabel);
-        } else {
-          setDestination({ lat, lng, direccion: streetLabel });
-          setDestRef(nearText || streetLabel);
-        }
+        const finalRef = nearText ? `${nearText} · ${streetLabel}` : streetLabel;
+        applyLabel(streetLabel, finalRef);
       } catch {
         // mantener fallback local sin bloquear
       }
     },
     [city.ciudad_id, city.nombre_ciudad]
   );
+
+  // Agregar parada intermedia (hasta 2 paradas extra = 2 o 3 destinos en el mismo viaje)
+  function handleAddIntermediateStop() {
+    if (stops.length >= 2) return;
+    const midLat = Number(((origin.lat + destination.lat) / 2 + stops.length * 0.003).toFixed(6));
+    const midLng = Number(((origin.lng + destination.lng) / 2 - stops.length * 0.003).toFixed(6));
+    const nextIdx = stops.length;
+    setStops((prev) => [
+      ...prev,
+      {
+        direccion: "",
+        referencia: "",
+        lat: midLat,
+        lng: midLng,
+      },
+    ]);
+    const targetKey: RouteTarget = nextIdx === 0 ? "STOP_0" : "STOP_1";
+    setPinMode(targetKey);
+    setActiveSearchField(targetKey);
+  }
+
+  function handleRemoveStop(index: number) {
+    setStops((prev) => prev.filter((_, i) => i !== index));
+    if (activeSearchField === `STOP_${index}`) setActiveSearchField(null);
+    if (pinMode === `STOP_${index}`) setPinMode("DESTINO");
+  }
 
   // Activar GPS real del teléfono/PC para fijar mi ubicación exacta y ordenar búsquedas por cercanía
   function handleUseMyGps() {
@@ -364,7 +401,7 @@ export function PassengerRideExperience({
         setUserGps({ lat, lng });
         setPinMode("ORIGEN");
         await resolveCoordsToAddress(lat, lng, "ORIGEN", true);
-        setGpsStatusMsg("Ubicación GPS activada · búsquedas ordenadas por cercanía");
+        setGpsStatusMsg("Ubicación GPS activada · comercios ordenados por cercanía");
         setLocatingGps(false);
       },
       (err) => {
@@ -379,7 +416,7 @@ export function PassengerRideExperience({
     );
   }
 
-  function handleSelectSuggestion(item: LandmarkSearchResult, target: "ORIGEN" | "DESTINO") {
+  function handleSelectSuggestion(item: LandmarkSearchResult, target: RouteTarget) {
     if (target === "ORIGEN") {
       setOrigin({ lat: item.lat, lng: item.lng, direccion: item.nombre });
       setOriginRef(
@@ -387,20 +424,38 @@ export function PassengerRideExperience({
           ? `${item.nombre} — ${item.referencia}`
           : item.nombre
       );
-    } else {
+    } else if (target === "DESTINO") {
       setDestination({ lat: item.lat, lng: item.lng, direccion: item.nombre });
       setDestRef(item.referencia || item.nombre);
+    } else {
+      const idx = target === "STOP_0" ? 0 : 1;
+      setStops((prev) =>
+        prev.map((s, i) =>
+          i === idx
+            ? {
+                lat: item.lat,
+                lng: item.lng,
+                direccion: item.nombre,
+                referencia: item.referencia || item.nombre,
+              }
+            : s
+        )
+      );
     }
     setActiveSearchField(null);
   }
 
+  const stopsCoordsKey = stops.map((s) => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`).join("|");
+
   useEffect(() => {
     let active = true;
+    const waypoints = [
+      { lat: origin.lat, lng: origin.lng },
+      ...stops.map((s) => ({ lat: s.lat, lng: s.lng })),
+      { lat: destination.lat, lng: destination.lng },
+    ];
     calculateRoadRoute(
-      [
-        { lat: origin.lat, lng: origin.lng },
-        { lat: destination.lat, lng: destination.lng },
-      ],
+      waypoints,
       process.env.NEXT_PUBLIC_OSRM_BASE_URL || "https://router.project-osrm.org"
     ).then((res) => {
       if (!active) return;
@@ -412,7 +467,7 @@ export function PassengerRideExperience({
     return () => {
       active = false;
     };
-  }, [origin.lat, origin.lng, destination.lat, destination.lng]);
+  }, [origin.lat, origin.lng, destination.lat, destination.lng, stopsCoordsKey]);
 
   const fares = useMemo(
     () =>
@@ -506,6 +561,11 @@ export function PassengerRideExperience({
         destino_lng: destination.lng,
         destino_direccion: destination.direccion,
         destino_referencia: destRef.trim(),
+        paradas: stops.map((s, idx) => ({
+          ...s,
+          direccion: s.direccion.trim() || `Parada intermedia ${idx + 1}`,
+          referencia: s.referencia.trim() || s.direccion.trim() || `Parada ${idx + 1}`,
+        })),
         distancia_km: routeKm,
         duracion_min: routeMin,
         oferta_pasajero_nio:
@@ -603,6 +663,19 @@ export function PassengerRideExperience({
             lng: ride ? ride.origen_lng : origin.lng,
             label: ride ? ride.origen_referencia : originRef,
           }}
+          stops={
+            ride
+              ? (ride.paradas || []).map((s, i) => ({
+                  lat: s.lat,
+                  lng: s.lng,
+                  label: `Parada ${i + 1}: ${s.direccion}`,
+                }))
+              : stops.map((s, i) => ({
+                  lat: s.lat,
+                  lng: s.lng,
+                  label: s.direccion || `Parada ${i + 1}`,
+                }))
+          }
           destination={{
             lat: ride ? ride.destino_lat : destination.lat,
             lng: ride ? ride.destino_lng : destination.lng,
@@ -630,6 +703,10 @@ export function PassengerRideExperience({
             if (ride) return;
             resolveCoordsToAddress(lat, lng, "ORIGEN", false);
           }}
+          onStopDragEnd={(index, lat, lng) => {
+            if (ride) return;
+            resolveCoordsToAddress(lat, lng, index === 0 ? "STOP_0" : "STOP_1", false);
+          }}
           onDestinationDragEnd={(lat, lng) => {
             if (ride) return;
             resolveCoordsToAddress(lat, lng, "DESTINO", false);
@@ -641,16 +718,39 @@ export function PassengerRideExperience({
         <div className="absolute top-3 left-3 lg:left-[460px] z-20 px-3 py-1.5 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-xs font-display font-extrabold tabular-nums flex items-center gap-1.5 shadow-xl">
           <Navigation className="h-3.5 w-3.5 text-[#0EA5E9]" />
           {(ride ? ride.distancia_km : routeKm).toFixed(1)} km • ~{ride ? ride.duracion_min : routeMin} min
+          {stops.length > 0 && !ride && (
+            <span className="px-1.5 py-0.5 rounded-full bg-[#F59E0B] text-[#0B1120] text-[9px] font-black">
+              +{stops.length} parada{stops.length > 1 ? "s" : ""}
+            </span>
+          )}
         </div>
 
         <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
           {!ride && (
             <button
               type="button"
-              onClick={() => setPinMode((m) => (m === "ORIGEN" ? "DESTINO" : "ORIGEN"))}
+              onClick={() => {
+                const cycle: RouteTarget[] = [
+                  "ORIGEN",
+                  ...(stops.length >= 1 ? (["STOP_0"] as RouteTarget[]) : []),
+                  ...(stops.length >= 2 ? (["STOP_1"] as RouteTarget[]) : []),
+                  "DESTINO",
+                ];
+                const idx = cycle.indexOf(pinMode);
+                setPinMode(cycle[(idx + 1) % cycle.length]);
+              }}
               className="px-3 py-1.5 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-[11px] font-semibold shadow-xl cursor-pointer"
             >
-              Tocar mapa: <strong className="text-[#B4F000]">{pinMode}</strong>
+              Marcar en mapa:{" "}
+              <strong className="text-[#B4F000]">
+                {pinMode === "ORIGEN"
+                  ? "A (Recogida)"
+                  : pinMode === "DESTINO"
+                  ? "B (Destino)"
+                  : pinMode === "STOP_0"
+                  ? "Parada 1"
+                  : "Parada 2"}
+              </strong>
             </button>
           )}
           <button
@@ -668,7 +768,7 @@ export function PassengerRideExperience({
           <div className="absolute bottom-9 left-3 right-3 lg:left-[460px] lg:bottom-5 z-20 flex items-center justify-between gap-2 pointer-events-none">
             <div className="pointer-events-auto px-3 py-1.5 rounded-full bg-[#0B1120]/85 backdrop-blur-md border border-white/10 text-[11px] font-semibold text-white/95 flex items-center gap-1.5 shadow-lg">
               <Move className="h-3 w-3 text-[#B4F000] shrink-0" />
-              <span className="truncate">Arrastrá pin A o B para ajustar exacto</span>
+              <span className="truncate">Hacé zoom libre y arrastrá pin A, 1 o B</span>
             </div>
             <button
               type="button"
@@ -713,10 +813,17 @@ export function PassengerRideExperience({
                   onClick={() => {
                     if (pinMode === "ORIGEN") {
                       setOrigin({ lat: p.lat, lng: p.lng, direccion: p.label });
-                      setOriginRef(p.ref);
-                    } else {
+                      setOriginRef(`${p.label} — ${p.ref}`);
+                    } else if (pinMode === "DESTINO") {
                       setDestination({ lat: p.lat, lng: p.lng, direccion: p.label });
                       setDestRef(p.ref);
+                    } else {
+                      const idx = pinMode === "STOP_0" ? 0 : 1;
+                      setStops((prev) =>
+                        prev.map((s, i) =>
+                          i === idx ? { lat: p.lat, lng: p.lng, direccion: p.label, referencia: p.ref } : s
+                        )
+                      );
                     }
                   }}
                   style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
@@ -727,7 +834,7 @@ export function PassengerRideExperience({
               ))}
             </div>
 
-            {/* Buscador Inteligente por Cercanía GPS y Puntos de Referencia Conocidos */}
+            {/* Planificador de Ruta Claro: A Recogida -> Paradas Intermedias (2 Destinos) -> B Destino Final */}
             {gpsStatusMsg && (
               <div className="px-3 py-2 rounded-xl bg-[#ECFDF5] border border-[#10B981]/40 text-[#059669] text-[11px] font-bold flex items-center gap-1.5">
                 <LocateFixed className="h-3.5 w-3.5 shrink-0" />
@@ -735,23 +842,32 @@ export function PassengerRideExperience({
               </div>
             )}
 
-            <div className="space-y-2.5 relative">
-              {/* ORIGEN (PIN A) + AUTOCOMPLETADO POR CERCANÍA / PALABRA */}
+            <div className="space-y-3 relative">
+              {/* 1. BLOQUE A: PUNTO DE RECOGIDA */}
               <div
-                className="rounded-2xl p-3 border-2 space-y-1.5 relative"
+                className="rounded-2xl p-3 border-2 space-y-2 relative"
                 style={{
                   backgroundColor: subSurface,
-                  borderColor: isLightTheme ? "#059669" : "#B4F000",
+                  borderColor:
+                    pinMode === "ORIGEN"
+                      ? isLightTheme
+                        ? "#059669"
+                        : "#B4F000"
+                      : borderColor,
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <label
-                    className="text-[11px] font-display font-extrabold uppercase tracking-wide flex items-center gap-1.5"
+                  <button
+                    type="button"
+                    onClick={() => setPinMode("ORIGEN")}
+                    className="text-[11px] font-display font-extrabold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer"
                     style={{ color: priceColor }}
                   >
-                    <MapPin className="h-3.5 w-3.5" />
-                    Recogida (Pin A) — Punto de Referencia *
-                  </label>
+                    <span className="h-5 w-5 rounded-full bg-[#059669] text-white text-[10px] font-black inline-flex items-center justify-center">
+                      A
+                    </span>
+                    Punto de Recogida *
+                  </button>
                   <button
                     type="button"
                     onClick={handleUseMyGps}
@@ -759,20 +875,24 @@ export function PassengerRideExperience({
                     className="text-[11px] font-bold text-[#0EA5E9] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <LocateFixed className="h-3 w-3" />
-                    {locatingGps ? "Buscando..." : "Usar GPS"}
+                    {locatingGps ? "Ubicando..." : "Usar mi GPS"}
                   </button>
                 </div>
+
                 <div className="relative">
                   <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={originRef}
-                    onFocus={() => setActiveSearchField("ORIGEN")}
+                    onFocus={() => {
+                      setPinMode("ORIGEN");
+                      setActiveSearchField("ORIGEN");
+                    }}
                     onChange={(e) => {
                       setOriginRef(e.target.value);
                       setActiveSearchField("ORIGEN");
                     }}
-                    placeholder="Buscar lugar (ej. Puma, Parque, Hospital, Mercado)..."
+                    placeholder="Buscar comercio, banco, restaurante, gasolinera o calle..."
                     style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
                     className="w-full min-h-[44px] border rounded-xl pl-9 pr-9 text-xs font-medium"
                   />
@@ -784,17 +904,16 @@ export function PassengerRideExperience({
                         setActiveSearchField("ORIGEN");
                       }}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-                      aria-label="Limpiar origen"
+                      aria-label="Limpiar punto de recogida"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
 
-                {/* Lista de sugerencias por cercanía y palabra para ORIGEN */}
                 {activeSearchField === "ORIGEN" && (
                   <div
-                    className="mt-1.5 rounded-xl border shadow-2xl overflow-hidden max-h-60 overflow-y-auto z-30"
+                    className="mt-1 rounded-xl border shadow-2xl overflow-hidden max-h-64 overflow-y-auto z-30"
                     style={{ backgroundColor: cardBg, borderColor }}
                   >
                     <div
@@ -803,8 +922,8 @@ export function PassengerRideExperience({
                     >
                       <span>
                         {userGps
-                          ? "Ordenado por cercanía a tu GPS"
-                          : `Lugares conocidos en ${city.nombre_ciudad}`}
+                          ? "Comercios y lugares ordenados por cercanía GPS"
+                          : `Comercios y puntos conocidos en ${city.nombre_ciudad}`}
                       </span>
                       <button
                         type="button"
@@ -816,7 +935,7 @@ export function PassengerRideExperience({
                     </div>
                     {searchingRemote && (
                       <div className="px-3 py-2 text-[11px] text-[#0EA5E9] flex items-center gap-1.5">
-                        <Loader2 className="h-3 w-3 animate-spin" /> Buscando más lugares en Nicaragua...
+                        <Loader2 className="h-3 w-3 animate-spin" /> Buscando comercios y direcciones en Nicaragua...
                       </div>
                     )}
                     {mergedSuggestions.map((item) => (
@@ -828,10 +947,15 @@ export function PassengerRideExperience({
                         style={{ borderColor }}
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-bold truncate" style={{ color: textPrimary }}>
-                            {item.nombre}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold truncate" style={{ color: textPrimary }}>
+                              {item.nombre}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-500/15 text-[9px] font-bold uppercase" style={{ color: textSecondary }}>
+                              {item.categoria}
+                            </span>
                           </div>
-                          <div className="text-[11px] truncate" style={{ color: textSecondary }}>
+                          <div className="text-[11px] truncate mt-0.5" style={{ color: textSecondary }}>
                             {item.referencia}
                           </div>
                         </div>
@@ -842,63 +966,205 @@ export function PassengerRideExperience({
                     ))}
                     {mergedSuggestions.length === 0 && !searchingRemote && (
                       <div className="px-3 py-2.5 text-[11px]" style={{ color: textSecondary }}>
-                        Sin coincidencias exactas. Podés escribir tu referencia libre o arrastrar el pin A en el mapa.
+                        Sin coincidencias exactas. Escribí tu punto de referencia o arrastrá el pin A en el mapa.
                       </div>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* DESTINO (PIN B) + AUTOCOMPLETADO POR CERCANÍA / PALABRA */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 relative">
-                <div className="relative">
-                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-3.5 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={destination.direccion}
-                    onFocus={() => setActiveSearchField("DESTINO")}
-                    onChange={(e) => {
-                      setDestination({ ...destination, direccion: e.target.value });
-                      setActiveSearchField("DESTINO");
+              {/* 2. PARADAS INTERMEDIAS OPCIONALES (2 O MÁS DESTINOS EN UN MISMO VIAJE) */}
+              {stops.map((stop, idx) => {
+                const targetKey: RouteTarget = idx === 0 ? "STOP_0" : "STOP_1";
+                return (
+                  <div
+                    key={targetKey}
+                    className="rounded-2xl p-3 border-2 space-y-2 relative"
+                    style={{
+                      backgroundColor: subSurface,
+                      borderColor: pinMode === targetKey ? "#F59E0B" : borderColor,
                     }}
-                    placeholder="Buscar destino (ej. Calzada, Malecón, Hospital...)"
-                    style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
-                    className="w-full min-h-[44px] border rounded-xl pl-9 pr-8 text-xs font-medium"
-                  />
-                  {destination.direccion && (
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPinMode(targetKey)}
+                        className="text-[11px] font-display font-extrabold uppercase tracking-wide flex items-center gap-1.5 text-[#F59E0B] cursor-pointer"
+                      >
+                        <span className="h-5 w-5 rounded-full bg-[#F59E0B] text-[#0B1120] text-[10px] font-black inline-flex items-center justify-center">
+                          {idx + 1}
+                        </span>
+                        Parada Intermedia {idx + 1} (Antes del Destino)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveStop(idx)}
+                        className="text-[11px] font-bold text-[#EF4444] hover:underline cursor-pointer"
+                      >
+                        Quitar ✕
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={stop.direccion}
+                        onFocus={() => {
+                          setPinMode(targetKey);
+                          setActiveSearchField(targetKey);
+                        }}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStops((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, direccion: val, referencia: val } : s))
+                          );
+                          setActiveSearchField(targetKey);
+                        }}
+                        placeholder={`Buscar comercio o lugar para Parada ${idx + 1}...`}
+                        style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
+                        className="w-full min-h-[44px] border rounded-xl pl-9 pr-8 text-xs font-medium"
+                      />
+                    </div>
+
+                    {activeSearchField === targetKey && (
+                      <div
+                        className="mt-1 rounded-xl border shadow-2xl overflow-hidden max-h-60 overflow-y-auto z-30"
+                        style={{ backgroundColor: cardBg, borderColor }}
+                      >
+                        <div
+                          className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center justify-between border-b"
+                          style={{ backgroundColor: subSurface, borderColor, color: textSecondary }}
+                        >
+                          <span>Comercios cercanos para Parada {idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveSearchField(null)}
+                            className="text-slate-400 hover:text-slate-600 font-bold"
+                          >
+                            Cerrar ✕
+                          </button>
+                        </div>
+                        {searchingRemote && (
+                          <div className="px-3 py-2 text-[11px] text-[#0EA5E9] flex items-center gap-1.5">
+                            <Loader2 className="h-3 w-3 animate-spin" /> Buscando comercios...
+                          </div>
+                        )}
+                        {mergedSuggestions.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectSuggestion(item, targetKey)}
+                            className="w-full text-left px-3 py-2.5 border-b last:border-b-0 hover:bg-amber-500/10 transition flex items-start justify-between gap-2 cursor-pointer"
+                            style={{ borderColor }}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold truncate" style={{ color: textPrimary }}>
+                                  {item.nombre}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[#D97706] text-[9px] font-bold uppercase">
+                                  {item.categoria}
+                                </span>
+                              </div>
+                              <div className="text-[11px] truncate mt-0.5" style={{ color: textSecondary }}>
+                                {item.referencia}
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-[#D97706] text-[10px] font-extrabold tabular-nums shrink-0">
+                              {formatProximityLabel(item.distancia_km)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* 3. BLOQUE B: DESTINO FINAL + BOTÓN AGREGAR PARADA INTERMEDIA */}
+              <div
+                className="rounded-2xl p-3 border-2 space-y-2 relative"
+                style={{
+                  backgroundColor: subSurface,
+                  borderColor: pinMode === "DESTINO" ? "#0EA5E9" : borderColor,
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPinMode("DESTINO")}
+                    className="text-[11px] font-display font-extrabold uppercase tracking-wide flex items-center gap-1.5 cursor-pointer"
+                    style={{ color: isLightTheme ? "#0B1120" : "#F8FAFC" }}
+                  >
+                    <span className="h-5 w-5 rounded-md bg-[#0B1120] text-[#B4F000] border border-[#B4F000]/60 text-[10px] font-black inline-flex items-center justify-center">
+                      B
+                    </span>
+                    Destino Final *
+                  </button>
+                  {stops.length < 2 && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setDestination({ ...destination, direccion: "" });
-                        setActiveSearchField("DESTINO");
-                      }}
-                      className="absolute right-2.5 top-3 text-slate-400 hover:text-slate-600 p-1"
-                      aria-label="Limpiar destino"
+                      onClick={handleAddIntermediateStop}
+                      className="px-2.5 py-1 rounded-full bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 text-[#D97706] text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <Plus className="h-3 w-3" />
+                      {stops.length === 0 ? "Parada previa (2 destinos)" : "Otra parada"}
                     </button>
                   )}
                 </div>
-                <input
-                  type="text"
-                  value={destRef}
-                  onChange={(e) => setDestRef(e.target.value)}
-                  placeholder="Referencia exacta del destino (opcional)"
-                  style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
-                  className="min-h-[44px] border rounded-xl px-3 text-xs"
-                />
 
-                {/* Lista de sugerencias por cercanía y palabra para DESTINO */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="relative">
+                    <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={destination.direccion}
+                      onFocus={() => {
+                        setPinMode("DESTINO");
+                        setActiveSearchField("DESTINO");
+                      }}
+                      onChange={(e) => {
+                        setDestination({ ...destination, direccion: e.target.value });
+                        setActiveSearchField("DESTINO");
+                      }}
+                      placeholder="Buscar destino (ej. Calzada, Hotel, Banco, Palí...)"
+                      style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
+                      className="w-full min-h-[44px] border rounded-xl pl-9 pr-8 text-xs font-medium"
+                    />
+                    {destination.direccion && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDestination({ ...destination, direccion: "" });
+                          setActiveSearchField("DESTINO");
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                        aria-label="Limpiar destino"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={destRef}
+                    onChange={(e) => setDestRef(e.target.value)}
+                    placeholder="Detalle del destino (portón, edificio...)"
+                    style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
+                    className="min-h-[44px] border rounded-xl px-3 text-xs"
+                  />
+                </div>
+
                 {activeSearchField === "DESTINO" && (
                   <div
-                    className="sm:col-span-2 rounded-xl border shadow-2xl overflow-hidden max-h-60 overflow-y-auto z-30"
+                    className="mt-1 rounded-xl border shadow-2xl overflow-hidden max-h-64 overflow-y-auto z-30"
                     style={{ backgroundColor: cardBg, borderColor }}
                   >
                     <div
                       className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center justify-between border-b"
                       style={{ backgroundColor: subSurface, borderColor, color: textSecondary }}
                     >
-                      <span>Destinos cercanos y puntos conocidos ({city.nombre_ciudad})</span>
+                      <span>Comercios, hoteles, bancos y destinos ({city.nombre_ciudad})</span>
                       <button
                         type="button"
                         onClick={() => setActiveSearchField(null)}
@@ -909,7 +1175,7 @@ export function PassengerRideExperience({
                     </div>
                     {searchingRemote && (
                       <div className="px-3 py-2 text-[11px] text-[#0EA5E9] flex items-center gap-1.5">
-                        <Loader2 className="h-3 w-3 animate-spin" /> Buscando direcciones en Nicaragua...
+                        <Loader2 className="h-3 w-3 animate-spin" /> Buscando comercios y direcciones en Nicaragua...
                       </div>
                     )}
                     {mergedSuggestions.map((item) => (
@@ -921,10 +1187,15 @@ export function PassengerRideExperience({
                         style={{ borderColor }}
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-bold truncate" style={{ color: textPrimary }}>
-                            {item.nombre}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold truncate" style={{ color: textPrimary }}>
+                              {item.nombre}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-[#0EA5E9] text-[9px] font-bold uppercase">
+                              {item.categoria}
+                            </span>
                           </div>
-                          <div className="text-[11px] truncate" style={{ color: textSecondary }}>
+                          <div className="text-[11px] truncate mt-0.5" style={{ color: textSecondary }}>
                             {item.referencia}
                           </div>
                         </div>
@@ -935,7 +1206,7 @@ export function PassengerRideExperience({
                     ))}
                     {mergedSuggestions.length === 0 && !searchingRemote && (
                       <div className="px-3 py-2.5 text-[11px]" style={{ color: textSecondary }}>
-                        Sin resultados exactos. Podés arrastrar el pin B directamente en el mapa.
+                        Sin coincidencias exactas. Podés acercar el mapa con + y arrastrar el pin B exactamente al lugar.
                       </div>
                     )}
                   </div>

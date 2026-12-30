@@ -29,15 +29,18 @@ export interface SheetsBackupBundle {
 function cell(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  if (typeof v === "number") return String(v);
   const str = typeof v === "object" ? JSON.stringify(v) : String(v);
   // Google Sheets tiene límite de 50,000 caracteres por celda; protegemos imágenes base64
   if (str.startsWith("data:image/") && str.length > 250) {
     return `[Imagen almacenada en Vekto Cloud (${Math.round(str.length / 1024)}KB)]`;
   }
-  if (str.length > 40000) {
-    return str.slice(0, 40000) + "...";
+  const safe = str.length > 40000 ? str.slice(0, 40000) + "..." : str;
+  // Evitar que Google Sheets interprete teléfonos "+505 ..." o textos con +, =, @ como fórmulas (#ERROR!)
+  if (/^[+=@]/.test(safe) || (/^-/.test(safe) && isNaN(Number(safe)))) {
+    return `'${safe}`;
   }
-  return str;
+  return safe;
 }
 
 export function stateToSheetsBackupBundle(

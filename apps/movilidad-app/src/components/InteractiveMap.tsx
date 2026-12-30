@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import L from "leaflet";
+import { Plus, Minus, Crosshair } from "lucide-react";
 
 export interface MapMarkerPoint {
   lat: number;
@@ -12,6 +13,7 @@ export interface MapMarkerPoint {
 interface InteractiveMapProps {
   center: [number, number];
   origin?: MapMarkerPoint | null;
+  stops?: MapMarkerPoint[];
   destination?: MapMarkerPoint | null;
   driverLocation?: MapMarkerPoint | null;
   routeGeometry?: Array<[number, number]>;
@@ -21,20 +23,30 @@ interface InteractiveMapProps {
   draggablePins?: boolean;
   onMapClick?: (lat: number, lng: number) => void;
   onOriginDragEnd?: (lat: number, lng: number) => void;
+  onStopDragEnd?: (index: number, lat: number, lng: number) => void;
   onDestinationDragEnd?: (lat: number, lng: number) => void;
   className?: string;
 }
 
-function createPinIcon(kind: "ORIGIN" | "DEST" | "DRIVER") {
+function createPinIcon(kind: "ORIGIN" | "DEST" | "DRIVER" | "STOP", stopIndex?: number) {
   if (kind === "ORIGIN") {
     return L.divIcon({
       className: "vekto-pin-origin",
       html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:40px;height:40px;cursor:grab;">
         <div style="position:absolute;inset:0;border-radius:9999px;background:rgba(5,150,105,0.28);"></div>
-        <div style="width:22px;height:22px;border-radius:9999px;background:#059669;color:#FFFFFF;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;border:3px solid #FFFFFF;box-shadow:0 4px 14px rgba(11,17,32,0.45);">A</div>
+        <div style="width:24px;height:24px;border-radius:9999px;background:#059669;color:#FFFFFF;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;border:3px solid #FFFFFF;box-shadow:0 4px 14px rgba(11,17,32,0.45);">A</div>
       </div>`,
       iconSize: [40, 40],
       iconAnchor: [20, 20],
+    });
+  }
+  if (kind === "STOP") {
+    const num = (stopIndex ?? 0) + 1;
+    return L.divIcon({
+      className: "vekto-pin-stop",
+      html: `<div style="display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9999px;background:#F59E0B;color:#0B1120;font-weight:900;font-size:12px;border:3px solid #FFFFFF;box-shadow:0 6px 16px rgba(11,17,32,0.45);cursor:grab;">${num}</div>`,
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
     });
   }
   if (kind === "DEST") {
@@ -53,12 +65,12 @@ function createPinIcon(kind: "ORIGIN" | "DEST" | "DRIVER") {
   });
 }
 
-// OpenStreetMap estándar (100% gratuito, sin API key requerida y calles completas de Granada y toda Nicaragua)
 const OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export default function InteractiveMap({
   center,
   origin,
+  stops = [],
   destination,
   driverLocation,
   routeGeometry,
@@ -67,36 +79,60 @@ export default function InteractiveMap({
   draggablePins = true,
   onMapClick,
   onOriginDragEnd,
+  onStopDragEnd,
   onDestinationDragEnd,
   className = "h-full w-full",
 }: InteractiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
-  const userManuallyMovedRef = useRef(false);
+
+  // Protege el zoom/paneo manual del usuario: NUNCA re-encuadra si el usuario hizo zoom o movió el mapa
+  const userInteractedRef = useRef(false);
+  const hasInitialFitRef = useRef(false);
+  const lastCityKeyRef = useRef("");
+  const lastBoundsRef = useRef<Array<[number, number]>>([]);
 
   const onClickRef = useRef(onMapClick);
   const onOriginDragRef = useRef(onOriginDragEnd);
+  const onStopDragRef = useRef(onStopDragEnd);
   const onDestDragRef = useRef(onDestinationDragEnd);
   onClickRef.current = onMapClick;
   onOriginDragRef.current = onOriginDragEnd;
+  onStopDragRef.current = onStopDragEnd;
   onDestDragRef.current = onDestinationDragEnd;
 
+  // Inicializar Leaflet una sola vez
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
       center,
       zoom: 15,
+      minZoom: 7,
+      maxZoom: 19,
       zoomControl: false,
       attributionControl: false,
-    });
+      scrollWheelZoom: true,
+      touchZoom: true,
+      doubleClickZoom: true,
+      pinchZoom: true,
+    } as L.MapOptions);
 
     L.tileLayer(OSM_TILE_URL, {
       maxZoom: 19,
     }).addTo(map);
 
+    // Si el usuario hace zoom o arrastra el mapa, respetamos su vista al 100%
+    map.on("zoomstart", () => {
+      userInteractedRef.current = true;
+    });
+    map.on("dragstart", () => {
+      userInteractedRef.current = true;
+    });
+
     map.on("click", (e: L.LeafletMouseEvent) => {
+      userInteractedRef.current = true;
       if (onClickRef.current) {
         onClickRef.current(
           Number(e.latlng.lat.toFixed(6)),
@@ -122,10 +158,30 @@ export default function InteractiveMap({
     };
   }, []);
 
-  // Re-centrar cuando cambia la ciudad activa
+  // Re-centrar únicamente cuando el usuario cambia a otra ciudad
+  const cityKey = `${center[0].toFixed(4)},${center[1].toFixed(4)}`;
   useEffect(() => {
-    userManuallyMovedRef.current = false;
-  }, [center[0], center[1]]);
+    if (lastCityKeyRef.current && lastCityKeyRef.current !== cityKey) {
+      userInteractedRef.current = false;
+      hasInitialFitRef.current = false;
+    }
+    lastCityKeyRef.current = cityKey;
+  }, [cityKey]);
+
+  // Claves primitivas estables para evitar redibujos innecesarios en cada tick de 1 segundo
+  const originLat = origin?.lat ?? null;
+  const originLng = origin?.lng ?? null;
+  const originLabel = origin?.label ?? "";
+  const destLat = destination?.lat ?? null;
+  const destLng = destination?.lng ?? null;
+  const destLabel = destination?.label ?? "";
+  const drvLat = driverLocation?.lat ?? null;
+  const drvLng = driverLocation?.lng ?? null;
+  const drvLabel = driverLocation?.label ?? "";
+  const stopsKey = JSON.stringify(stops.map((s) => [s.lat, s.lng, s.label || ""]));
+  const routeKey = routeGeometry
+    ? `${routeGeometry.length}:${routeGeometry[0]?.[0] ?? 0}:${routeGeometry[routeGeometry.length - 1]?.[0] ?? 0}`
+    : "";
 
   useEffect(() => {
     const map = mapRef.current;
@@ -154,86 +210,175 @@ export default function InteractiveMap({
       routeGeometry.forEach((pt) => boundsPoints.push(pt));
     }
 
-    if (origin) {
-      const originMarker = L.marker([origin.lat, origin.lng], {
+    if (originLat !== null && originLng !== null) {
+      const originMarker = L.marker([originLat, originLng], {
         icon: createPinIcon("ORIGIN"),
         draggable: draggablePins,
       })
-        .bindPopup(origin.label || "Punto de Recogida (arrastrá para ajustar)")
+        .bindPopup(originLabel || "Punto A — Recogida (arrastrá para ajustar)")
         .addTo(group);
 
       if (draggablePins) {
         originMarker.on("dragend", () => {
           const pos = originMarker.getLatLng();
-          userManuallyMovedRef.current = true;
+          userInteractedRef.current = true;
           onOriginDragRef.current?.(
             Number(pos.lat.toFixed(6)),
             Number(pos.lng.toFixed(6))
           );
         });
       }
-      boundsPoints.push([origin.lat, origin.lng]);
+      boundsPoints.push([originLat, originLng]);
     }
 
-    if (destination) {
-      const destMarker = L.marker([destination.lat, destination.lng], {
+    stops.forEach((st, idx) => {
+      const stopMarker = L.marker([st.lat, st.lng], {
+        icon: createPinIcon("STOP", idx),
+        draggable: draggablePins,
+      })
+        .bindPopup(st.label || `Parada ${idx + 1} (arrastrá para ajustar)`)
+        .addTo(group);
+
+      if (draggablePins) {
+        stopMarker.on("dragend", () => {
+          const pos = stopMarker.getLatLng();
+          userInteractedRef.current = true;
+          onStopDragRef.current?.(
+            idx,
+            Number(pos.lat.toFixed(6)),
+            Number(pos.lng.toFixed(6))
+          );
+        });
+      }
+      boundsPoints.push([st.lat, st.lng]);
+    });
+
+    if (destLat !== null && destLng !== null) {
+      const destMarker = L.marker([destLat, destLng], {
         icon: createPinIcon("DEST"),
         draggable: draggablePins,
       })
-        .bindPopup(destination.label || "Destino (arrastrá para ajustar)")
+        .bindPopup(destLabel || "Punto B — Destino (arrastrá para ajustar)")
         .addTo(group);
 
       if (draggablePins) {
         destMarker.on("dragend", () => {
           const pos = destMarker.getLatLng();
-          userManuallyMovedRef.current = true;
+          userInteractedRef.current = true;
           onDestDragRef.current?.(
             Number(pos.lat.toFixed(6)),
             Number(pos.lng.toFixed(6))
           );
         });
       }
-      boundsPoints.push([destination.lat, destination.lng]);
+      boundsPoints.push([destLat, destLng]);
     }
 
-    if (driverLocation && driverLocation.lat !== 0) {
-      L.marker([driverLocation.lat, driverLocation.lng], {
+    if (drvLat !== null && drvLng !== null && drvLat !== 0) {
+      L.marker([drvLat, drvLng], {
         icon: createPinIcon("DRIVER"),
       })
-        .bindPopup(driverLocation.label || "Conductor en camino")
+        .bindPopup(drvLabel || "Conductor en camino")
         .addTo(group);
-      boundsPoints.push([driverLocation.lat, driverLocation.lng]);
+      boundsPoints.push([drvLat, drvLng]);
     }
 
-    if (!userManuallyMovedRef.current) {
+    lastBoundsRef.current = boundsPoints;
+
+    // Solo encuadrar automáticamente la primera vez (o al cambiar de ciudad), NUNCA sobreescribir el zoom del usuario
+    if (!hasInitialFitRef.current && !userInteractedRef.current && boundsPoints.length > 0) {
+      hasInitialFitRef.current = true;
       if (boundsPoints.length >= 2) {
         const isDesktop = typeof window !== "undefined" && window.innerWidth >= 1024;
         map.fitBounds(L.latLngBounds(boundsPoints), {
           paddingTopLeft: isDesktop ? [460, 75] : [36, 70],
-          paddingBottomRight: [36, 36],
+          paddingBottomRight: [36, 48],
           maxZoom: 16,
+          animate: false,
         });
-      } else if (boundsPoints.length === 1) {
-        map.setView(boundsPoints[0], 15);
       } else {
-        map.setView(center, 15);
+        map.setView(boundsPoints[0], 15, { animate: false });
       }
     }
   }, [
-    center,
-    origin,
-    destination,
-    driverLocation,
-    routeGeometry,
+    originLat,
+    originLng,
+    originLabel,
+    destLat,
+    destLng,
+    destLabel,
+    drvLat,
+    drvLng,
+    drvLabel,
+    stopsKey,
+    routeKey,
     routeColor,
     darkTiles,
     draggablePins,
   ]);
 
+  function handleZoomIn() {
+    userInteractedRef.current = true;
+    mapRef.current?.zoomIn();
+  }
+
+  function handleZoomOut() {
+    userInteractedRef.current = true;
+    mapRef.current?.zoomOut();
+  }
+
+  function handleRecenterRoute() {
+    const map = mapRef.current;
+    const pts = lastBoundsRef.current;
+    if (!map || pts.length === 0) return;
+    if (pts.length >= 2) {
+      const isDesktop = typeof window !== "undefined" && window.innerWidth >= 1024;
+      map.fitBounds(L.latLngBounds(pts), {
+        paddingTopLeft: isDesktop ? [460, 75] : [36, 70],
+        paddingBottomRight: [36, 48],
+        maxZoom: 16,
+      });
+    } else {
+      map.setView(pts[0], 16);
+    }
+  }
+
   return (
-    <div
-      ref={containerRef}
-      className={`${className} ${darkTiles ? "vekto-map-dark" : "vekto-map-light"}`}
-    />
+    <div className={`relative ${className}`}>
+      <div
+        ref={containerRef}
+        className={`h-full w-full ${darkTiles ? "vekto-map-dark" : "vekto-map-light"}`}
+      />
+      {/* Controles limpios de Zoom (+ / -) y Centrar Ruta (respetan siempre el zoom manual) */}
+      <div className="absolute right-3 top-14 z-[400] flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={handleZoomIn}
+          aria-label="Acercar mapa"
+          title="Acercar (+)"
+          className="h-9 w-9 rounded-xl bg-[#0B1120]/90 hover:bg-[#0B1120] text-white border border-white/15 shadow-lg flex items-center justify-center cursor-pointer"
+        >
+          <Plus className="h-4 w-4 text-[#B4F000]" />
+        </button>
+        <button
+          type="button"
+          onClick={handleZoomOut}
+          aria-label="Alejar mapa"
+          title="Alejar (−)"
+          className="h-9 w-9 rounded-xl bg-[#0B1120]/90 hover:bg-[#0B1120] text-white border border-white/15 shadow-lg flex items-center justify-center cursor-pointer"
+        >
+          <Minus className="h-4 w-4 text-white" />
+        </button>
+        <button
+          type="button"
+          onClick={handleRecenterRoute}
+          aria-label="Centrar ruta completa"
+          title="Ver ruta completa"
+          className="h-9 w-9 rounded-xl bg-[#0B1120]/90 hover:bg-[#0B1120] text-[#0EA5E9] border border-white/15 shadow-lg flex items-center justify-center cursor-pointer"
+        >
+          <Crosshair className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
   );
 }
