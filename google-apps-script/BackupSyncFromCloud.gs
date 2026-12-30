@@ -52,7 +52,7 @@ function sincronizarRespaldoDesdeVercelCloud() {
     contentType: "application/json",
     muteHttpExceptions: true,
     payload: JSON.stringify({
-      action: "adminLogin",
+      action: "loginAdmin",
       payload: {
         email: VEKTO_CLOUD_CONFIG.ADMIN_EMAIL,
         password: VEKTO_CLOUD_CONFIG.ADMIN_PASSWORD,
