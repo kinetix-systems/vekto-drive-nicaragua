@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   Bike,
@@ -20,11 +20,17 @@ import {
   Wind,
   AlertCircle,
   ThumbsDown,
+  LocateFixed,
+  Search,
+  Loader2,
+  X,
+  Move,
 } from "lucide-react";
 import type {
   AppConfigBundle,
   CityConfig,
   Driver,
+  LandmarkSearchResult,
   Passenger,
   PaymentMethod,
   Ride,
@@ -35,9 +41,11 @@ import type {
 import {
   calculateAllServiceFares,
   calculateRoadRoute,
+  findNearestLandmark,
   formatCordobas,
   formatUsdRef,
   getVektoRepository,
+  searchKnownLandmarks,
   subscribeSandboxSync,
 } from "@vekto/shared";
 import { TripChatDrawer } from "./TripChatDrawer";
@@ -55,34 +63,61 @@ interface PassengerRideExperienceProps {
 }
 
 function getCityPresets(city: CityConfig) {
+  const known = searchKnownLandmarks({
+    query: "",
+    ciudadId: city.ciudad_id,
+    refLat: city.lat_centro,
+    refLng: city.lng_centro,
+    limit: 6,
+  });
+  if (known.length >= 2) {
+    return known.map((k) => ({
+      label: k.nombre,
+      lat: k.lat,
+      lng: k.lng,
+      ref: k.referencia,
+      categoria: k.categoria,
+    }));
+  }
   const lat = city.lat_centro;
   const lng = city.lng_centro;
   return [
     {
-      label: `Centro / Parque (${city.nombre_ciudad})`,
+      label: `Parque Central (${city.nombre_ciudad})`,
       lat,
       lng,
       ref: `Frente al Parque Central de ${city.nombre_ciudad}, esquina oeste`,
+      categoria: "Centro",
     },
     {
-      label: "Barrio / Zona Norte",
-      lat: Number((lat + 0.015).toFixed(5)),
+      label: `Gasolinera Entrada (${city.nombre_ciudad})`,
+      lat: Number((lat + 0.011).toFixed(5)),
       lng: Number((lng - 0.008).toFixed(5)),
-      ref: "De la gasolinera Puma 2 cuadras al norte, portón verde",
+      ref: "Esquina de la gasolinera entrada principal",
+      categoria: "Gasolinera",
     },
     {
-      label: "Terminal / Mercado",
-      lat: Number((lat - 0.012).toFixed(5)),
-      lng: Number((lng + 0.014).toFixed(5)),
-      ref: "Entrada principal de la terminal de buses, junto a la farmacia",
+      label: `Mercado / Terminal (${city.nombre_ciudad})`,
+      lat: Number((lat - 0.009).toFixed(5)),
+      lng: Number((lng + 0.009).toFixed(5)),
+      ref: "Entrada principal del mercado / terminal de buses",
+      categoria: "Comercio",
     },
     {
-      label: "Hospital / Universidad",
-      lat: Number((lat + 0.021).toFixed(5)),
-      lng: Number((lng - 0.015).toFixed(5)),
-      ref: "Portón principal frente a la parada de taxis",
+      label: `Hospital Regional (${city.nombre_ciudad})`,
+      lat: Number((lat + 0.016).toFixed(5)),
+      lng: Number((lng - 0.012).toFixed(5)),
+      ref: "Portón principal frente a consulta externa",
+      categoria: "Salud",
     },
   ];
+}
+
+function formatProximityLabel(km: number): string {
+  if (km < 1) {
+    return `a ${Math.max(10, Math.round(km * 1000))} m`;
+  }
+  return `a ${km.toFixed(1)} km`;
 }
 
 export function PassengerRideExperience({
@@ -96,27 +131,39 @@ export function PassengerRideExperience({
   const routeCyan = g.color_ruta || "#0EA5E9";
   const presets = useMemo(() => getCityPresets(city), [city]);
 
-  const [pinMode, setPinMode] = useState<"ORIGEN" | "DESTINO">("DESTINO");
+  const [pinMode, setPinMode] = useState<"ORIGEN" | "DESTINO">("ORIGEN");
+  const defaultOrigin = presets[1] || presets[0];
+  const defaultDest = presets[0];
   const [origin, setOrigin] = useState({
-    lat: presets[1].lat,
-    lng: presets[1].lng,
-    direccion: presets[1].label,
+    lat: defaultOrigin.lat,
+    lng: defaultOrigin.lng,
+    direccion: defaultOrigin.label,
   });
   const [originRef, setOriginRef] = useState(
-    passenger.direcciones_favoritas[0]?.referencia || presets[1].ref
+    passenger.direcciones_favoritas[0]?.referencia ||
+      `${defaultOrigin.label} — ${defaultOrigin.ref}`
   );
   const [destination, setDestination] = useState({
-    lat: presets[3].lat,
-    lng: presets[3].lng,
-    direccion: presets[3].label,
+    lat: defaultDest.lat,
+    lng: defaultDest.lng,
+    direccion: defaultDest.label,
   });
-  const [destRef, setDestRef] = useState(presets[3].ref);
+  const [destRef, setDestRef] = useState(defaultDest.ref);
 
-  const [routeKm, setRouteKm] = useState<number>(3.4);
-  const [routeMin, setRouteMin] = useState<number>(9);
+  // GPS real del usuario + búsqueda inteligente por cercanía y palabra
+  const [userGps, setUserGps] = useState<{ lat: number; lng: number } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState("");
+  const [activeSearchField, setActiveSearchField] = useState<"ORIGEN" | "DESTINO" | null>(null);
+  const [remotePlaces, setRemotePlaces] = useState<LandmarkSearchResult[]>([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [routeKm, setRouteKm] = useState<number>(2.1);
+  const [routeMin, setRouteMin] = useState<number>(6);
   const [routeGeom, setRouteGeom] = useState<Array<[number, number]>>([
-    [presets[1].lat, presets[1].lng],
-    [presets[3].lat, presets[3].lng],
+    [defaultOrigin.lat, defaultOrigin.lng],
+    [defaultDest.lat, defaultDest.lng],
   ]);
   const [routeSource, setRouteSource] = useState<"OSRM" | "HAVERSINE_FALLBACK">("OSRM");
 
@@ -151,9 +198,201 @@ export function PassengerRideExperience({
 
   useEffect(() => {
     const p = getCityPresets(city);
-    setOrigin({ lat: p[1].lat, lng: p[1].lng, direccion: p[1].label });
-    setDestination({ lat: p[3].lat, lng: p[3].lng, direccion: p[3].label });
+    const orig = p[1] || p[0];
+    const dst = p[0];
+    setOrigin({ lat: orig.lat, lng: orig.lng, direccion: orig.label });
+    setOriginRef(`${orig.label} — ${orig.ref}`);
+    setDestination({ lat: dst.lat, lng: dst.lng, direccion: dst.label });
+    setDestRef(dst.ref);
   }, [city.ciudad_id]);
+
+  // Punto de referencia de cercanía (GPS real si está activo, sino pin de origen actual)
+  const proximityRef = useMemo(
+    () => ({
+      lat: userGps?.lat ?? origin.lat,
+      lng: userGps?.lng ?? origin.lng,
+    }),
+    [userGps, origin.lat, origin.lng]
+  );
+
+  // Coincidencias instantáneas locales (por palabra y ordenadas por cercanía real)
+  const activeQuery =
+    activeSearchField === "ORIGEN"
+      ? originRef
+      : activeSearchField === "DESTINO"
+      ? destination.direccion
+      : "";
+
+  const localPlaceMatches = useMemo(() => {
+    if (!activeSearchField) return [];
+    return searchKnownLandmarks({
+      query: activeQuery,
+      ciudadId: city.ciudad_id,
+      refLat: proximityRef.lat,
+      refLng: proximityRef.lng,
+      limit: 6,
+    });
+  }, [activeSearchField, activeQuery, city.ciudad_id, proximityRef.lat, proximityRef.lng]);
+
+  // Búsqueda online complementaria en OpenStreetMap Nominatim (Nicaragua) con debounce
+  useEffect(() => {
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    if (!activeSearchField || activeQuery.trim().length < 3) {
+      setRemotePlaces([]);
+      setSearchingRemote(false);
+      return;
+    }
+    setSearchingRemote(true);
+    searchDebounceRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/places?q=${encodeURIComponent(activeQuery.trim())}&lat=${proximityRef.lat}&lng=${proximityRef.lng}&city=${encodeURIComponent(city.nombre_ciudad)}`
+        );
+        if (!res.ok) {
+          setRemotePlaces([]);
+          return;
+        }
+        const data = (await res.json()) as {
+          results?: Array<{
+            id: string;
+            nombre: string;
+            referencia: string;
+            categoria: string;
+            lat: number;
+            lng: number;
+            distancia_km: number;
+          }>;
+        };
+        const mapped: LandmarkSearchResult[] = (data.results || []).map((r) => ({
+          id: r.id,
+          ciudad_id: city.ciudad_id,
+          nombre: r.nombre,
+          categoria: r.categoria,
+          referencia: r.referencia,
+          lat: r.lat,
+          lng: r.lng,
+          keywords: [],
+          distancia_km: r.distancia_km,
+          fuente: "NOMINATIM",
+        }));
+        setRemotePlaces(mapped);
+      } catch {
+        setRemotePlaces([]);
+      } finally {
+        setSearchingRemote(false);
+      }
+    }, 320);
+
+    return () => {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    };
+  }, [activeSearchField, activeQuery, proximityRef.lat, proximityRef.lng, city.ciudad_id, city.nombre_ciudad]);
+
+  // Combinar sugerencias locales + Nominatim deduplicadas y ordenadas por cercanía
+  const mergedSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: LandmarkSearchResult[] = [];
+    for (const item of [...localPlaceMatches, ...remotePlaces]) {
+      const key = item.nombre.toLowerCase().trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      combined.push(item);
+    }
+    return combined.slice(0, 8);
+  }, [localPlaceMatches, remotePlaces]);
+
+  // Resolver coordenadas (por GPS o al mover el pin manualmente) a punto de referencia conocido + calle real
+  const resolveCoordsToAddress = useCallback(
+    async (lat: number, lng: number, target: "ORIGEN" | "DESTINO", fromGps = false) => {
+      const nearest = findNearestLandmark(lat, lng, city.ciudad_id);
+      const nearText =
+        nearest && nearest.distancia_km <= 0.8
+          ? `Cerca de ${nearest.nombre} (${formatProximityLabel(nearest.distancia_km)})`
+          : "";
+
+      // Mostrar inmediatamente el punto de referencia cercano mientras llega reverse-geocode
+      if (target === "ORIGEN") {
+        setOrigin({
+          lat,
+          lng,
+          direccion: nearText || (fromGps ? "Mi ubicación GPS exacta" : `Pin en ${city.nombre_ciudad}`),
+        });
+        if (nearText) setOriginRef(nearText);
+      } else {
+        setDestination({
+          lat,
+          lng,
+          direccion: nearText || `Destino marcado en ${city.nombre_ciudad}`,
+        });
+        if (nearText) setDestRef(nearText);
+      }
+
+      try {
+        const res = await fetch(`/api/places?reverse=1&lat=${lat}&lng=${lng}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { label?: string };
+        const streetLabel = (data.label || "").trim();
+        if (!streetLabel) return;
+        const finalLabel = nearText ? `${nearText} · ${streetLabel}` : streetLabel;
+        if (target === "ORIGEN") {
+          setOrigin({ lat, lng, direccion: streetLabel });
+          setOriginRef(finalLabel);
+        } else {
+          setDestination({ lat, lng, direccion: streetLabel });
+          setDestRef(nearText || streetLabel);
+        }
+      } catch {
+        // mantener fallback local sin bloquear
+      }
+    },
+    [city.ciudad_id, city.nombre_ciudad]
+  );
+
+  // Activar GPS real del teléfono/PC para fijar mi ubicación exacta y ordenar búsquedas por cercanía
+  function handleUseMyGps() {
+    setActionError("");
+    setGpsStatusMsg("");
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setActionError("Tu navegador no soporta GPS. Podés arrastrar el pin A manualmente en el mapa.");
+      return;
+    }
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setUserGps({ lat, lng });
+        setPinMode("ORIGEN");
+        await resolveCoordsToAddress(lat, lng, "ORIGEN", true);
+        setGpsStatusMsg("Ubicación GPS activada · búsquedas ordenadas por cercanía");
+        setLocatingGps(false);
+      },
+      (err) => {
+        setLocatingGps(false);
+        setActionError(
+          err.code === 1
+            ? "Activa el permiso de ubicación en tu navegador o arrastrá el pin A manualmente en el mapa."
+            : "No se pudo obtener señal GPS ahora. Arrastrá el pin A directamente en el mapa."
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+  }
+
+  function handleSelectSuggestion(item: LandmarkSearchResult, target: "ORIGEN" | "DESTINO") {
+    if (target === "ORIGEN") {
+      setOrigin({ lat: item.lat, lng: item.lng, direccion: item.nombre });
+      setOriginRef(
+        item.referencia && item.referencia !== item.nombre
+          ? `${item.nombre} — ${item.referencia}`
+          : item.nombre
+      );
+    } else {
+      setDestination({ lat: item.lat, lng: item.lng, direccion: item.nombre });
+      setDestRef(item.referencia || item.nombre);
+    }
+    setActiveSearchField(null);
+  }
 
   useEffect(() => {
     let active = true;
@@ -355,8 +594,8 @@ export function PassengerRideExperience({
 
   return (
     <div className="flex flex-col lg:block min-h-[calc(100dvh-64px)] lg:h-[calc(100dvh-64px)] relative overflow-hidden">
-      {/* Mapa Interactivo Full-Bleed (CartoDB Voyager / Dark Matter + OSRM) */}
-      <div className="relative h-[44vh] min-h-[270px] lg:h-full w-full">
+      {/* Mapa Interactivo Full-Bleed (OpenStreetMap Gratis + OSRM + Pines Arrastrables) */}
+      <div className="relative h-[44vh] min-h-[280px] lg:h-full w-full">
         <InteractiveMap
           center={[city.lat_centro, city.lng_centro]}
           origin={{
@@ -382,42 +621,36 @@ export function PassengerRideExperience({
           routeColor={routeCyan}
           accentColor="#B4F000"
           darkTiles={!isLightTheme}
+          draggablePins={!ride}
           onMapClick={(lat, lng) => {
             if (ride) return;
-            if (pinMode === "ORIGEN") {
-              setOrigin({
-                lat,
-                lng,
-                direccion: `Pin en ${city.nombre_ciudad} (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-              });
-            } else {
-              setDestination({
-                lat,
-                lng,
-                direccion: `Destino marcado (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-              });
-            }
+            resolveCoordsToAddress(lat, lng, pinMode, false);
+          }}
+          onOriginDragEnd={(lat, lng) => {
+            if (ride) return;
+            resolveCoordsToAddress(lat, lng, "ORIGEN", false);
+          }}
+          onDestinationDragEnd={(lat, lng) => {
+            if (ride) return;
+            resolveCoordsToAddress(lat, lng, "DESTINO", false);
           }}
           className="h-full w-full"
         />
 
         {/* Pill flotante ruta real */}
-        <div className="absolute top-3.5 left-3.5 lg:left-[460px] z-20 px-3.5 py-2 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-xs font-display font-extrabold tabular-nums flex items-center gap-2 shadow-xl">
+        <div className="absolute top-3 left-3 lg:left-[460px] z-20 px-3 py-1.5 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-xs font-display font-extrabold tabular-nums flex items-center gap-1.5 shadow-xl">
           <Navigation className="h-3.5 w-3.5 text-[#0EA5E9]" />
           {(ride ? ride.distancia_km : routeKm).toFixed(1)} km • ~{ride ? ride.duracion_min : routeMin} min
-          <span className="text-[10px] text-[#94A3B8] font-medium">
-            {routeSource === "OSRM" ? "Ruta Real" : "GPS"}
-          </span>
         </div>
 
-        <div className="absolute top-3.5 right-3.5 z-20 flex items-center gap-2">
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
           {!ride && (
             <button
               type="button"
               onClick={() => setPinMode((m) => (m === "ORIGEN" ? "DESTINO" : "ORIGEN"))}
-              className="px-3.5 py-2 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-[11px] font-semibold shadow-xl cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-[11px] font-semibold shadow-xl cursor-pointer"
             >
-              Marcar: <strong className="text-[#B4F000]">{pinMode}</strong>
+              Tocar mapa: <strong className="text-[#B4F000]">{pinMode}</strong>
             </button>
           )}
           <button
@@ -429,6 +662,30 @@ export function PassengerRideExperience({
             <History className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Botón GPS Mi Ubicación + Ayuda Arrastrar Pin */}
+        {!ride && (
+          <div className="absolute bottom-9 left-3 right-3 lg:left-[460px] lg:bottom-5 z-20 flex items-center justify-between gap-2 pointer-events-none">
+            <div className="pointer-events-auto px-3 py-1.5 rounded-full bg-[#0B1120]/85 backdrop-blur-md border border-white/10 text-[11px] font-semibold text-white/95 flex items-center gap-1.5 shadow-lg">
+              <Move className="h-3 w-3 text-[#B4F000] shrink-0" />
+              <span className="truncate">Arrastrá pin A o B para ajustar exacto</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleUseMyGps}
+              disabled={locatingGps}
+              className="pointer-events-auto h-10 px-3.5 rounded-full bg-[#059669] hover:bg-emerald-500 text-white text-xs font-display font-extrabold shadow-xl flex items-center gap-1.5 cursor-pointer shrink-0 border-2 border-white/90"
+              title="Ubicarme por GPS"
+            >
+              {locatingGps ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LocateFixed className="h-4 w-4" />
+              )}
+              <span>{userGps ? "Mi GPS ✓" : "Mi Ubicación"}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Panel Flotante Adaptativo: Bottom Sheet en Móvil/Tablet · Dock Izquierdo Glass en PC */}
@@ -470,51 +727,219 @@ export function PassengerRideExperience({
               ))}
             </div>
 
-            {/* Punto de Referencia Obligatorio */}
-            <div className="space-y-2.5">
+            {/* Buscador Inteligente por Cercanía GPS y Puntos de Referencia Conocidos */}
+            {gpsStatusMsg && (
+              <div className="px-3 py-2 rounded-xl bg-[#ECFDF5] border border-[#10B981]/40 text-[#059669] text-[11px] font-bold flex items-center gap-1.5">
+                <LocateFixed className="h-3.5 w-3.5 shrink-0" />
+                <span>{gpsStatusMsg}</span>
+              </div>
+            )}
+
+            <div className="space-y-2.5 relative">
+              {/* ORIGEN (PIN A) + AUTOCOMPLETADO POR CERCANÍA / PALABRA */}
               <div
-                className="rounded-2xl p-3 border-2 space-y-1.5"
+                className="rounded-2xl p-3 border-2 space-y-1.5 relative"
                 style={{
                   backgroundColor: subSurface,
                   borderColor: isLightTheme ? "#059669" : "#B4F000",
                 }}
               >
-                <label
-                  className="text-[11px] font-display font-extrabold uppercase tracking-wide flex items-center gap-1.5"
-                  style={{ color: priceColor }}
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  Punto de Referencia de Recogida (Obligatorio) *
-                </label>
-                <input
-                  type="text"
-                  value={originRef}
-                  onChange={(e) => setOriginRef(e.target.value)}
-                  placeholder="Ej. De la gasolinera Puma 2 cuadras al sur, portón verde"
-                  style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
-                  className="w-full min-h-[44px] border rounded-xl px-3 text-xs font-medium"
-                />
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    className="text-[11px] font-display font-extrabold uppercase tracking-wide flex items-center gap-1.5"
+                    style={{ color: priceColor }}
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    Recogida (Pin A) — Punto de Referencia *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleUseMyGps}
+                    disabled={locatingGps}
+                    className="text-[11px] font-bold text-[#0EA5E9] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <LocateFixed className="h-3 w-3" />
+                    {locatingGps ? "Buscando..." : "Usar GPS"}
+                  </button>
+                </div>
+                <div className="relative">
+                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={originRef}
+                    onFocus={() => setActiveSearchField("ORIGEN")}
+                    onChange={(e) => {
+                      setOriginRef(e.target.value);
+                      setActiveSearchField("ORIGEN");
+                    }}
+                    placeholder="Buscar lugar (ej. Puma, Parque, Hospital, Mercado)..."
+                    style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
+                    className="w-full min-h-[44px] border rounded-xl pl-9 pr-9 text-xs font-medium"
+                  />
+                  {originRef && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOriginRef("");
+                        setActiveSearchField("ORIGEN");
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                      aria-label="Limpiar origen"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Lista de sugerencias por cercanía y palabra para ORIGEN */}
+                {activeSearchField === "ORIGEN" && (
+                  <div
+                    className="mt-1.5 rounded-xl border shadow-2xl overflow-hidden max-h-60 overflow-y-auto z-30"
+                    style={{ backgroundColor: cardBg, borderColor }}
+                  >
+                    <div
+                      className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center justify-between border-b"
+                      style={{ backgroundColor: subSurface, borderColor, color: textSecondary }}
+                    >
+                      <span>
+                        {userGps
+                          ? "Ordenado por cercanía a tu GPS"
+                          : `Lugares conocidos en ${city.nombre_ciudad}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSearchField(null)}
+                        className="text-slate-400 hover:text-slate-600 font-bold"
+                      >
+                        Cerrar ✕
+                      </button>
+                    </div>
+                    {searchingRemote && (
+                      <div className="px-3 py-2 text-[11px] text-[#0EA5E9] flex items-center gap-1.5">
+                        <Loader2 className="h-3 w-3 animate-spin" /> Buscando más lugares en Nicaragua...
+                      </div>
+                    )}
+                    {mergedSuggestions.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectSuggestion(item, "ORIGEN")}
+                        className="w-full text-left px-3 py-2.5 border-b last:border-b-0 hover:bg-emerald-500/10 transition flex items-start justify-between gap-2 cursor-pointer"
+                        style={{ borderColor }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate" style={{ color: textPrimary }}>
+                            {item.nombre}
+                          </div>
+                          <div className="text-[11px] truncate" style={{ color: textSecondary }}>
+                            {item.referencia}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-[#059669]/15 text-[#059669] text-[10px] font-extrabold tabular-nums shrink-0">
+                          {formatProximityLabel(item.distancia_km)}
+                        </span>
+                      </button>
+                    ))}
+                    {mergedSuggestions.length === 0 && !searchingRemote && (
+                      <div className="px-3 py-2.5 text-[11px]" style={{ color: textSecondary }}>
+                        Sin coincidencias exactas. Podés escribir tu referencia libre o arrastrar el pin A en el mapa.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={destination.direccion}
-                  onChange={(e) =>
-                    setDestination({ ...destination, direccion: e.target.value })
-                  }
-                  placeholder="Destino (toca el mapa o escribe)"
-                  style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
-                  className="min-h-[44px] border rounded-xl px-3 text-xs"
-                />
+              {/* DESTINO (PIN B) + AUTOCOMPLETADO POR CERCANÍA / PALABRA */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 relative">
+                <div className="relative">
+                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-3.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={destination.direccion}
+                    onFocus={() => setActiveSearchField("DESTINO")}
+                    onChange={(e) => {
+                      setDestination({ ...destination, direccion: e.target.value });
+                      setActiveSearchField("DESTINO");
+                    }}
+                    placeholder="Buscar destino (ej. Calzada, Malecón, Hospital...)"
+                    style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
+                    className="w-full min-h-[44px] border rounded-xl pl-9 pr-8 text-xs font-medium"
+                  />
+                  {destination.direccion && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDestination({ ...destination, direccion: "" });
+                        setActiveSearchField("DESTINO");
+                      }}
+                      className="absolute right-2.5 top-3 text-slate-400 hover:text-slate-600 p-1"
+                      aria-label="Limpiar destino"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={destRef}
                   onChange={(e) => setDestRef(e.target.value)}
-                  placeholder="Referencia del destino (opcional)"
+                  placeholder="Referencia exacta del destino (opcional)"
                   style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
                   className="min-h-[44px] border rounded-xl px-3 text-xs"
                 />
+
+                {/* Lista de sugerencias por cercanía y palabra para DESTINO */}
+                {activeSearchField === "DESTINO" && (
+                  <div
+                    className="sm:col-span-2 rounded-xl border shadow-2xl overflow-hidden max-h-60 overflow-y-auto z-30"
+                    style={{ backgroundColor: cardBg, borderColor }}
+                  >
+                    <div
+                      className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider flex items-center justify-between border-b"
+                      style={{ backgroundColor: subSurface, borderColor, color: textSecondary }}
+                    >
+                      <span>Destinos cercanos y puntos conocidos ({city.nombre_ciudad})</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSearchField(null)}
+                        className="text-slate-400 hover:text-slate-600 font-bold"
+                      >
+                        Cerrar ✕
+                      </button>
+                    </div>
+                    {searchingRemote && (
+                      <div className="px-3 py-2 text-[11px] text-[#0EA5E9] flex items-center gap-1.5">
+                        <Loader2 className="h-3 w-3 animate-spin" /> Buscando direcciones en Nicaragua...
+                      </div>
+                    )}
+                    {mergedSuggestions.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectSuggestion(item, "DESTINO")}
+                        className="w-full text-left px-3 py-2.5 border-b last:border-b-0 hover:bg-sky-500/10 transition flex items-start justify-between gap-2 cursor-pointer"
+                        style={{ borderColor }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate" style={{ color: textPrimary }}>
+                            {item.nombre}
+                          </div>
+                          <div className="text-[11px] truncate" style={{ color: textSecondary }}>
+                            {item.referencia}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-[#0EA5E9]/15 text-[#0EA5E9] text-[10px] font-extrabold tabular-nums shrink-0">
+                          {formatProximityLabel(item.distancia_km)}
+                        </span>
+                      </button>
+                    ))}
+                    {mergedSuggestions.length === 0 && !searchingRemote && (
+                      <div className="px-3 py-2.5 text-[11px]" style={{ color: textSecondary }}>
+                        Sin resultados exactos. Podés arrastrar el pin B directamente en el mapa.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

@@ -455,6 +455,17 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
                   `Comisión de ${ciudadId} actualizada en 1 clic.`
                 );
               }}
+              onToggleCityActive={async (ciudadId, activa) => {
+                const target = config.ciudades.find((c) => c.ciudad_id === ciudadId);
+                if (!target) return;
+                await runAction(
+                  `city-active-${ciudadId}`,
+                  () => repo.upsertCityConfig({ ...target, activa }, session.token),
+                  activa
+                    ? `${target.nombre_ciudad} ACTIVADA en la App en 1 clic.`
+                    : `${target.nombre_ciudad} desactivada de la App.`
+                );
+              }}
               onToggleMaintenance={async (enable) => {
                 await runAction(
                   "maint",

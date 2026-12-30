@@ -52,17 +52,17 @@ async function runE2ESimulation() {
     nombre_completo: "Lester Josué Morales",
     fecha_nacimiento: "1995-03-14",
     correo: "lester.morales@correo.ni",
-    ciudad_id: "ESTELI",
+    ciudad_id: "GRANADA",
     modalidad: "MOTO",
     app_navegacion_preferida: "WAZE",
     foto_perfil_url: "https://placehold.co/400x400/0f172a/a3e635?text=Selfie",
-    cedula_numero: "161-140395-0007N",
+    cedula_numero: "201-140395-0007N",
     cedula_frente_url: "https://placehold.co/600x400?text=CedulaFrente",
     cedula_reverso_url: "https://placehold.co/600x400?text=CedulaReverso",
     selfie_cedula_url: "https://placehold.co/600x400?text=SelfieCedula",
     record_policia_url: "https://placehold.co/600x400?text=RecordPolicia",
     record_vencimiento: "2027-06-30",
-    licencia_numero: "LIC-ES-88412",
+    licencia_numero: "LIC-GR-88412",
     licencia_categoria: "Cat. 1 y 2 (Moto)",
     licencia_vencimiento: "2028-06-30",
     licencia_frente_url: "https://placehold.co/600x400?text=LicenciaFrente",
@@ -73,7 +73,7 @@ async function runE2ESimulation() {
       modelo: "Boxer 150",
       anio: 2024,
       color: "Negro",
-      placa: "ES 91204",
+      placa: "GR 91204",
       capacidad: 1,
       casco_extra: true,
       circulacion_url: "https://placehold.co/600x400?text=Circulacion",
@@ -133,10 +133,10 @@ async function runE2ESimulation() {
   // --------------------------------------------------------------------------
   // ETAPA 5: Cotizar Viaje por Km (C$20/km Moto, C$40/km Carro) y Crear Viaje
   // --------------------------------------------------------------------------
-  const esteli = updatedCfg.ciudades.find((c) => c.ciudad_id === "ESTELI");
-  assert.ok(esteli);
+  const granada = updatedCfg.ciudades.find((c) => c.ciudad_id === "GRANADA");
+  assert.ok(granada);
   const quote = calculateAllServiceFares({
-    city: esteli,
+    city: granada,
     distanciaKm: 3.4,
     duracionMin: 9,
     roundingMultiple: updatedCfg.global.regla_redondeo_nio,
@@ -149,16 +149,16 @@ async function runE2ESimulation() {
   const paxAuth = await repo.authPassenger({ telefono_ni: "+505 8821-4410", pin: "1234" });
   const ride1 = await repo.createRide({
     pasajero_id: paxAuth.pasajero.pasajero_id,
-    ciudad_id: "ESTELI",
+    ciudad_id: "GRANADA",
     tipo_servicio: "MOTO",
-    origen_lat: 13.0892,
-    origen_lng: -86.3515,
-    origen_direccion: "Barrio El Rosario, Estelí",
-    origen_referencia: "De la gasolinera Puma 2 cuadras al sur, media arriba, portón verde",
-    destino_lat: 13.1068,
-    destino_lng: -86.3602,
-    destino_direccion: "Multicentro Estelí",
-    destino_referencia: "Entrada principal",
+    origen_lat: 11.9348,
+    origen_lng: -85.9665,
+    origen_direccion: "Gasolinera Puma La Inmaculada, Granada",
+    origen_referencia: "Esquina de la Gasolinera Puma entrada a Granada",
+    destino_lat: 11.9298,
+    destino_lng: -85.9532,
+    destino_direccion: "Calle La Calzada, Granada",
+    destino_referencia: "Frente a la Catedral",
     distancia_km: 3.4,
     duracion_min: 9,
     oferta_pasajero_nio: quote.MOTO.tarifa_sugerida_nio,
@@ -250,7 +250,7 @@ async function runE2ESimulation() {
 
   const publicTrack = await repo.getPublicTracking(ride1.token_rastreo_publico);
   assert.equal(publicTrack.viaje.viaje_id, ride1.viaje_id);
-  assert.equal(publicTrack.vehiculo?.placa, "ES 91204");
+  assert.equal(publicTrack.vehiculo?.placa, "GR 91204");
   console.log(
     `✅ [7/9] Navegación Waze & Google Maps + /rastreo/${ride1.token_rastreo_publico} verificados`
   );
@@ -278,7 +278,7 @@ async function runE2ESimulation() {
   // --------------------------------------------------------------------------
   // ETAPA 9: Activar Comisiones en 1 Clic -> Recarga -> Descuento Automático
   // --------------------------------------------------------------------------
-  const toggleRes = await repo.toggleLaunchMode(false, "ESTELI", adminSession.token);
+  const toggleRes = await repo.toggleLaunchMode(false, "GRANADA", adminSession.token);
   assert.equal(toggleRes.modo_lanzamiento_gratis, false);
 
   // Conductor envía recarga bancaria y Admin la aprueba en 1 clic
@@ -297,15 +297,15 @@ async function runE2ESimulation() {
   // Segundo viaje ahora con comisión activa (10% sobre C$100 = C$10)
   const ride2 = await repo.createRide({
     pasajero_id: paxAuth.pasajero.pasajero_id,
-    ciudad_id: "ESTELI",
+    ciudad_id: "GRANADA",
     tipo_servicio: "MOTO",
-    origen_lat: 13.0892,
-    origen_lng: -86.3515,
-    origen_direccion: "Parque Central Estelí",
+    origen_lat: 11.9299,
+    origen_lng: -85.9557,
+    origen_direccion: "Parque Central Colón, Granada",
     origen_referencia: "Costado oeste de la Catedral",
-    destino_lat: 13.115,
-    destino_lng: -86.365,
-    destino_direccion: "Salida Norte Estelí",
+    destino_lat: 11.9389,
+    destino_lng: -85.9739,
+    destino_direccion: "Hospital Amistad Japón-Nicaragua",
     distancia_km: 5.0,
     duracion_min: 12,
     oferta_pasajero_nio: 100,

@@ -115,7 +115,7 @@ export function DriverOnboardingWizard({
 
   // Paso 1: Datos Personales
   const [modalidad, setModalidad] = useState<DriverModality>("MOTO");
-  const [ciudadId, setCiudadId] = useState(activeCities[0]?.ciudad_id || "ESTELI");
+  const [ciudadId, setCiudadId] = useState(activeCities[0]?.ciudad_id || "GRANADA");
   const [nombreCompleto, setNombreCompleto] = useState("");
   const [fechaNacimiento, setFechaNacimiento] = useState("1995-05-15");
   const [telefonoNi, setTelefonoNi] = useState("+505 ");

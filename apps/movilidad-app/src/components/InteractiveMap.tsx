@@ -18,7 +18,10 @@ interface InteractiveMapProps {
   routeColor?: string;
   accentColor?: string;
   darkTiles?: boolean;
+  draggablePins?: boolean;
   onMapClick?: (lat: number, lng: number) => void;
+  onOriginDragEnd?: (lat: number, lng: number) => void;
+  onDestinationDragEnd?: (lat: number, lng: number) => void;
   className?: string;
 }
 
@@ -26,20 +29,20 @@ function createPinIcon(kind: "ORIGIN" | "DEST" | "DRIVER") {
   if (kind === "ORIGIN") {
     return L.divIcon({
       className: "vekto-pin-origin",
-      html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:36px;height:36px;">
-        <div style="position:absolute;inset:0;border-radius:9999px;background:rgba(5,150,105,0.25);"></div>
-        <div style="width:18px;height:18px;border-radius:9999px;background:#059669;border:3.5px solid #FFFFFF;box-shadow:0 4px 14px rgba(11,17,32,0.45);"></div>
+      html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;width:40px;height:40px;cursor:grab;">
+        <div style="position:absolute;inset:0;border-radius:9999px;background:rgba(5,150,105,0.28);"></div>
+        <div style="width:22px;height:22px;border-radius:9999px;background:#059669;color:#FFFFFF;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;border:3px solid #FFFFFF;box-shadow:0 4px 14px rgba(11,17,32,0.45);">A</div>
       </div>`,
-      iconSize: [36, 36],
-      iconAnchor: [18, 18],
+      iconSize: [40, 40],
+      iconAnchor: [20, 20],
     });
   }
   if (kind === "DEST") {
     return L.divIcon({
       className: "vekto-pin-dest",
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:12px;background:#0B1120;color:#B4F000;font-weight:900;font-size:13px;border:2.5px solid #B4F000;box-shadow:0 8px 20px rgba(11,17,32,0.45);">B</div>`,
-      iconSize: [32, 32],
-      iconAnchor: [16, 16],
+      html: `<div style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:12px;background:#0B1120;color:#B4F000;font-weight:900;font-size:13px;border:2.5px solid #B4F000;box-shadow:0 8px 20px rgba(11,17,32,0.45);cursor:grab;">B</div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
     });
   }
   return L.divIcon({
@@ -50,8 +53,8 @@ function createPinIcon(kind: "ORIGIN" | "DEST" | "DRIVER") {
   });
 }
 
-const LIGHT_TILE_URL = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png";
-const DARK_TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+// OpenStreetMap estándar (100% gratuito, sin API key requerida y calles completas de Granada y toda Nicaragua)
+const OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export default function InteractiveMap({
   center,
@@ -61,29 +64,36 @@ export default function InteractiveMap({
   routeGeometry,
   routeColor = "#0EA5E9",
   darkTiles = false,
+  draggablePins = true,
   onMapClick,
+  onOriginDragEnd,
+  onDestinationDragEnd,
   className = "h-full w-full",
 }: InteractiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const userManuallyMovedRef = useRef(false);
+
   const onClickRef = useRef(onMapClick);
+  const onOriginDragRef = useRef(onOriginDragEnd);
+  const onDestDragRef = useRef(onDestinationDragEnd);
   onClickRef.current = onMapClick;
+  onOriginDragRef.current = onOriginDragEnd;
+  onDestDragRef.current = onDestinationDragEnd;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
       center,
-      zoom: 14,
+      zoom: 15,
       zoomControl: false,
       attributionControl: false,
     });
 
-    const tiles = L.tileLayer(darkTiles ? DARK_TILE_URL : LIGHT_TILE_URL, {
-      maxZoom: 20,
-      subdomains: "abcd",
+    L.tileLayer(OSM_TILE_URL, {
+      maxZoom: 19,
     }).addTo(map);
 
     map.on("click", (e: L.LeafletMouseEvent) => {
@@ -97,7 +107,6 @@ export default function InteractiveMap({
 
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
-    tileLayerRef.current = tiles;
     layerGroupRef.current = group;
 
     const ro = new ResizeObserver(() => {
@@ -109,16 +118,14 @@ export default function InteractiveMap({
       ro.disconnect();
       map.remove();
       mapRef.current = null;
-      tileLayerRef.current = null;
       layerGroupRef.current = null;
     };
   }, []);
 
-  // Actualizar estilo de mapa claro/oscuro sin recrear instancia
+  // Re-centrar cuando cambia la ciudad activa
   useEffect(() => {
-    if (!tileLayerRef.current) return;
-    tileLayerRef.current.setUrl(darkTiles ? DARK_TILE_URL : LIGHT_TILE_URL);
-  }, [darkTiles]);
+    userManuallyMovedRef.current = false;
+  }, [center[0], center[1]]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -129,11 +136,10 @@ export default function InteractiveMap({
     const boundsPoints: Array<[number, number]> = [];
 
     if (routeGeometry && routeGeometry.length >= 2) {
-      // Casing oscuro elegante + polilínea Cian Vector (#0EA5E9)
       L.polyline(routeGeometry, {
         color: "#0B1120",
         weight: 8,
-        opacity: darkTiles ? 0.65 : 0.22,
+        opacity: darkTiles ? 0.6 : 0.2,
         lineCap: "round",
         lineJoin: "round",
       }).addTo(group);
@@ -149,20 +155,44 @@ export default function InteractiveMap({
     }
 
     if (origin) {
-      L.marker([origin.lat, origin.lng], {
+      const originMarker = L.marker([origin.lat, origin.lng], {
         icon: createPinIcon("ORIGIN"),
+        draggable: draggablePins,
       })
-        .bindPopup(origin.label || "Punto de Recogida")
+        .bindPopup(origin.label || "Punto de Recogida (arrastrá para ajustar)")
         .addTo(group);
+
+      if (draggablePins) {
+        originMarker.on("dragend", () => {
+          const pos = originMarker.getLatLng();
+          userManuallyMovedRef.current = true;
+          onOriginDragRef.current?.(
+            Number(pos.lat.toFixed(6)),
+            Number(pos.lng.toFixed(6))
+          );
+        });
+      }
       boundsPoints.push([origin.lat, origin.lng]);
     }
 
     if (destination) {
-      L.marker([destination.lat, destination.lng], {
+      const destMarker = L.marker([destination.lat, destination.lng], {
         icon: createPinIcon("DEST"),
+        draggable: draggablePins,
       })
-        .bindPopup(destination.label || "Destino")
+        .bindPopup(destination.label || "Destino (arrastrá para ajustar)")
         .addTo(group);
+
+      if (draggablePins) {
+        destMarker.on("dragend", () => {
+          const pos = destMarker.getLatLng();
+          userManuallyMovedRef.current = true;
+          onDestDragRef.current?.(
+            Number(pos.lat.toFixed(6)),
+            Number(pos.lng.toFixed(6))
+          );
+        });
+      }
       boundsPoints.push([destination.lat, destination.lng]);
     }
 
@@ -175,19 +205,35 @@ export default function InteractiveMap({
       boundsPoints.push([driverLocation.lat, driverLocation.lng]);
     }
 
-    if (boundsPoints.length >= 2) {
-      const isDesktop = typeof window !== "undefined" && window.innerWidth >= 1024;
-      map.fitBounds(L.latLngBounds(boundsPoints), {
-        paddingTopLeft: isDesktop ? [460, 90] : [40, 80],
-        paddingBottomRight: [40, 40],
-        maxZoom: 16,
-      });
-    } else if (boundsPoints.length === 1) {
-      map.setView(boundsPoints[0], 15);
-    } else {
-      map.setView(center, 14);
+    if (!userManuallyMovedRef.current) {
+      if (boundsPoints.length >= 2) {
+        const isDesktop = typeof window !== "undefined" && window.innerWidth >= 1024;
+        map.fitBounds(L.latLngBounds(boundsPoints), {
+          paddingTopLeft: isDesktop ? [460, 75] : [36, 70],
+          paddingBottomRight: [36, 36],
+          maxZoom: 16,
+        });
+      } else if (boundsPoints.length === 1) {
+        map.setView(boundsPoints[0], 15);
+      } else {
+        map.setView(center, 15);
+      }
     }
-  }, [center, origin, destination, driverLocation, routeGeometry, routeColor, darkTiles]);
+  }, [
+    center,
+    origin,
+    destination,
+    driverLocation,
+    routeGeometry,
+    routeColor,
+    darkTiles,
+    draggablePins,
+  ]);
 
-  return <div ref={containerRef} className={className} />;
+  return (
+    <div
+      ref={containerRef}
+      className={`${className} ${darkTiles ? "vekto-map-dark" : "vekto-map-light"}`}
+    />
+  );
 }

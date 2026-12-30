@@ -11,7 +11,7 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const BLOB_PATH = "vekto-drive-live-db-v1.json";
+const BLOB_PATH = "vekto-drive-live-db-v2.json";
 const LOCAL_FALLBACK_FILE = path.join(process.cwd(), ".vekto-cloud-local.json");
 
 // Cola de serialización por instancia para evitar condiciones de carrera locales

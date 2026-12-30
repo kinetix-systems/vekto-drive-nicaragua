@@ -14,6 +14,8 @@ import {
   Moon,
   Download,
   Shield,
+  Menu,
+  X,
 } from "lucide-react";
 import type { AppConfigBundle, Driver, Passenger, Vehicle } from "@vekto/shared";
 import { getVektoRepository, subscribeSandboxSync } from "@vekto/shared";
@@ -35,8 +37,9 @@ export function MovilidadShell() {
   const device = useDeviceProfile();
   const [config, setConfig] = useState<AppConfigBundle | null>(null);
   const [mode, setMode] = useState<"PASAJERO" | "CONDUCTOR">("PASAJERO");
-  const [selectedCityId, setSelectedCityId] = useState<string>("ESTELI");
+  const [selectedCityId, setSelectedCityId] = useState<string>("GRANADA");
   const [themeOverride, setThemeOverride] = useState<"LIGHT" | "DARK" | null>(null);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
 
   const [passenger, setPassenger] = useState<Passenger | null>(null);
   const [driver, setDriver] = useState<Driver | null>(null);
@@ -131,8 +134,10 @@ export function MovilidadShell() {
   const g = config.global;
   const activeTheme = themeOverride || g.tema_default || "LIGHT";
   const isLight = activeTheme === "LIGHT";
+  const activeCities = config.ciudades.filter((c) => c.activa);
+  const cityPool = activeCities.length > 0 ? activeCities : config.ciudades;
   const activeCity =
-    config.ciudades.find((c) => c.ciudad_id === selectedCityId) || config.ciudades[0];
+    cityPool.find((c) => c.ciudad_id === selectedCityId) || cityPool[0];
 
   if (g.modo_mantenimiento) {
     return (
@@ -244,37 +249,47 @@ export function MovilidadShell() {
     >
       <InstallPwaBanner />
 
-      {/* Header Flotante Glass Elegante (Obsidiana Translúcida) */}
-      <header className="sticky top-0 z-30 safe-top bg-[#0B1120]/92 backdrop-blur-xl border-b border-white/[0.08] text-white">
-        <div className="max-w-[1600px] mx-auto px-3.5 sm:px-5 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <VektoLogo size={36} logoUrl={g.logo_url} />
-            <div className="min-w-0">
-              <div className="text-sm font-display font-extrabold tracking-tight leading-none flex items-center gap-1">
+      {/* Header Flotante Glass Elegante (Obsidiana Translúcida — Sin Superposiciones en Móvil) */}
+      <header className="sticky top-0 z-30 safe-top bg-[#0B1120]/95 backdrop-blur-xl border-b border-white/[0.08] text-white">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+          {/* Izquierda: Logo + Marca + Ciudad Activa (strictly bounded) */}
+          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+            <div className="shrink-0">
+              <VektoLogo size={34} logoUrl={g.logo_url} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] sm:text-sm font-display font-extrabold tracking-tight leading-none flex items-center gap-1 whitespace-nowrap">
                 <span>VEKTO</span>
                 <span className="text-[#10B981]">DRIVE</span>
               </div>
-              <select
-                value={activeCity.ciudad_id}
-                onChange={(e) => setSelectedCityId(e.target.value)}
-                className="text-[11px] font-medium bg-transparent text-[#94A3B8] hover:text-white focus:outline-none cursor-pointer mt-0.5"
-              >
-                {config.ciudades
-                  .filter((c) => c.activa)
-                  .map((c) => (
+              {cityPool.length > 1 ? (
+                <select
+                  value={activeCity.ciudad_id}
+                  onChange={(e) => setSelectedCityId(e.target.value)}
+                  className="max-w-full truncate text-[11px] font-medium bg-transparent text-[#94A3B8] hover:text-white focus:outline-none cursor-pointer mt-0.5 block"
+                >
+                  {cityPool.map((c) => (
                     <option key={c.ciudad_id} value={c.ciudad_id} className="bg-[#0B1120] text-white">
-                      📍 {c.nombre_ciudad}, Nicaragua
+                      📍 {c.nombre_ciudad}, NI
                     </option>
                   ))}
-              </select>
+                </select>
+              ) : (
+                <div className="text-[11px] font-medium text-[#94A3B8] truncate mt-0.5 flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#B4F000] shrink-0" />
+                  <span className="truncate">{activeCity.nombre_ciudad}, Nicaragua</span>
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* Derecha: Acciones sin colisión */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Switch Pasajero <-> Conductor */}
             <button
               type="button"
               onClick={() => {
+                setShowMobileMenu(false);
                 if (mode === "PASAJERO") {
                   if (driver) setMode("CONDUCTOR");
                   else setShowDriverWizard(true);
@@ -282,65 +297,153 @@ export function MovilidadShell() {
                   setMode("PASAJERO");
                 }
               }}
-              className="min-h-[40px] px-3.5 rounded-full bg-[#B4F000] hover:bg-[#c3ff1a] text-[#0B1120] text-xs font-display font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 rounded-full bg-[#B4F000] hover:bg-[#c3ff1a] text-[#0B1120] text-xs font-display font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0"
             >
               {mode === "PASAJERO" ? (
                 <>
-                  <Bike className="h-4 w-4" />
-                  <span className="hidden xs:inline">Conductor</span>
+                  <Bike className="h-4 w-4 shrink-0" />
+                  <span>Conductor</span>
                 </>
               ) : (
                 <>
-                  <User className="h-4 w-4" />
-                  <span className="hidden xs:inline">Pasajero</span>
+                  <User className="h-4 w-4 shrink-0" />
+                  <span>Pasajero</span>
                 </>
               )}
             </button>
 
-            {/* Acceso directo Admin visible en PC / Tablet */}
-            {device.kind !== "MOBILE" && (
-              <Link
-                href="/admin"
-                className="min-h-[40px] px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-bold text-white flex items-center gap-1.5 transition"
-              >
-                <Shield className="h-3.5 w-3.5 text-[#B4F000]" />
-                Admin
-              </Link>
-            )}
+            {/* Controles Desktop / Tablet */}
+            <div className="hidden sm:flex items-center gap-1.5">
+              {device.kind !== "MOBILE" && (
+                <Link
+                  href="/admin"
+                  className="min-h-[40px] px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-bold text-white flex items-center gap-1.5 transition"
+                >
+                  <Shield className="h-3.5 w-3.5 text-[#B4F000]" />
+                  Admin
+                </Link>
+              )}
 
+              <button
+                type="button"
+                onClick={() => setThemeOverride(isLight ? "DARK" : "LIGHT")}
+                className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#B4F000] flex items-center justify-center cursor-pointer transition"
+                title={isLight ? "Modo Nocturno" : "Modo Claro Solar"}
+              >
+                {isLight ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              </button>
+
+              {!device.isStandalone && (
+                <Link
+                  href="/instalar"
+                  className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#0EA5E9] flex items-center justify-center transition"
+                  title="Instalar App Vekto Drive"
+                >
+                  <Download className="h-4 w-4" />
+                </Link>
+              )}
+
+              {passenger && mode === "PASAJERO" && (
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(true)}
+                  className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white flex items-center justify-center cursor-pointer transition"
+                  title="Mi perfil"
+                >
+                  <UserCheck className="h-4 w-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPassenger(null);
+                  setDriver(null);
+                  setDriverVehicles([]);
+                  try {
+                    window.localStorage.removeItem(USER_SESSION_KEY);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-[#EF4444]/20 border border-white/10 text-[#94A3B8] hover:text-red-300 flex items-center justify-center cursor-pointer transition"
+                title="Cerrar sesión"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Botón Menú Móvil Compacto (elimina cualquier colisión en teléfonos) */}
             <button
               type="button"
-              onClick={() => setThemeOverride(isLight ? "DARK" : "LIGHT")}
-              className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#B4F000] flex items-center justify-center cursor-pointer transition"
-              title={isLight ? "Modo Nocturno" : "Modo Claro Solar"}
+              onClick={() => setShowMobileMenu((v) => !v)}
+              aria-label="Abrir menú"
+              className="sm:hidden h-9 w-9 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white flex items-center justify-center cursor-pointer shrink-0"
             >
-              {isLight ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              {showMobileMenu ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
+          </div>
+        </div>
 
-            {!device.isStandalone && (
-              <Link
-                href="/instalar"
-                className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#0EA5E9] flex items-center justify-center transition"
-                title="Instalar App Vekto Drive"
-              >
-                <Download className="h-4 w-4" />
-              </Link>
-            )}
+        {/* Menú desplegable limpio en Móvil */}
+        {showMobileMenu && (
+          <div className="sm:hidden border-t border-white/10 bg-[#0B1120] px-3.5 py-3 space-y-1.5 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => {
+                setThemeOverride(isLight ? "DARK" : "LIGHT");
+                setShowMobileMenu(false);
+              }}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/[0.05] text-white text-xs font-bold flex items-center justify-between"
+            >
+              <span className="flex items-center gap-2.5">
+                {isLight ? (
+                  <Moon className="h-4 w-4 text-[#B4F000]" />
+                ) : (
+                  <Sun className="h-4 w-4 text-[#B4F000]" />
+                )}
+                {isLight ? "Activar Modo Nocturno" : "Activar Modo Claro Solar"}
+              </span>
+            </button>
 
             {passenger && mode === "PASAJERO" && (
               <button
                 type="button"
-                onClick={() => setShowProfileModal(true)}
-                className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white flex items-center justify-center cursor-pointer transition"
-                title="Mi perfil"
+                onClick={() => {
+                  setShowProfileModal(true);
+                  setShowMobileMenu(false);
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/[0.05] text-white text-xs font-bold flex items-center gap-2.5"
               >
-                <UserCheck className="h-4 w-4" />
+                <UserCheck className="h-4 w-4 text-[#10B981]" />
+                Mi Perfil y Contactos SOS
               </button>
             )}
+
+            {!device.isStandalone && (
+              <Link
+                href="/instalar"
+                onClick={() => setShowMobileMenu(false)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#0EA5E9]/15 border border-[#0EA5E9]/30 text-[#0EA5E9] text-xs font-bold flex items-center gap-2.5"
+              >
+                <Download className="h-4 w-4" />
+                Instalar App Vekto Drive
+              </Link>
+            )}
+
+            <Link
+              href="/admin"
+              onClick={() => setShowMobileMenu(false)}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/[0.05] text-[#B4F000] text-xs font-bold flex items-center gap-2.5"
+            >
+              <Shield className="h-4 w-4" />
+              Centro de Control Admin
+            </Link>
 
             <button
               type="button"
               onClick={() => {
+                setShowMobileMenu(false);
                 setPassenger(null);
                 setDriver(null);
                 setDriverVehicles([]);
@@ -350,13 +453,13 @@ export function MovilidadShell() {
                   // ignore
                 }
               }}
-              className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-[#EF4444]/20 border border-white/10 text-[#94A3B8] hover:text-red-300 flex items-center justify-center cursor-pointer transition"
-              title="Cerrar sesión"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#EF4444]/15 text-red-300 text-xs font-bold flex items-center gap-2.5"
             >
               <LogOut className="h-4 w-4" />
+              Cerrar Sesión
             </button>
           </div>
-        </div>
+        )}
       </header>
 
       {/* Experiencia Principal Adaptativa (Móvil/Tablet vs PC) */}

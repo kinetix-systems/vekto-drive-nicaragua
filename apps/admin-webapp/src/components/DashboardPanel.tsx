@@ -27,6 +27,7 @@ interface DashboardPanelProps {
   busyAction: string | null;
   onToggleGlobalLaunch: (enable: boolean) => Promise<void>;
   onToggleCityLaunch: (ciudadId: string, enable: boolean) => Promise<void>;
+  onToggleCityActive: (ciudadId: string, activa: boolean) => Promise<void>;
   onToggleMaintenance: (enable: boolean) => Promise<void>;
   onToggleFeature: (
     key: "feature_moto" | "feature_carro" | "feature_carro_ac" | "feature_envios",
@@ -43,6 +44,7 @@ export function DashboardPanel({
   busyAction,
   onToggleGlobalLaunch,
   onToggleCityLaunch,
+  onToggleCityActive,
   onToggleMaintenance,
   onToggleFeature,
   onExportCsv,
@@ -334,10 +336,10 @@ export function DashboardPanel({
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-bold text-white">
-                Ciudades Piloto Nicaragua — Tarifas/km y Switch 0% Comisión
+                Cobertura Nacional Nicaragua ({config.ciudades.filter((c) => c.activa).length}/{config.ciudades.length} Activas)
               </h3>
               <p className="text-xs text-slate-400">
-                Activa o desactiva el cobro de comisión individualmente por ciudad con 1 clic.
+                Piloto activo en Granada. Enciende o apaga cualquier departamento de Nicaragua o su comisión 0% en 1 clic.
               </p>
             </div>
             <button
@@ -353,8 +355,8 @@ export function DashboardPanel({
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-slate-400 border-b border-slate-800">
-                  <th className="pb-2.5 font-semibold">Ciudad</th>
-                  <th className="pb-2.5 font-semibold">Modo</th>
+                  <th className="pb-2.5 font-semibold">Ciudad / Depto.</th>
+                  <th className="pb-2.5 font-semibold">Estado (1 Clic)</th>
                   <th className="pb-2.5 font-semibold">Moto / km</th>
                   <th className="pb-2.5 font-semibold">Carro / km</th>
                   <th className="pb-2.5 font-semibold text-right">Comisión (1 Clic)</th>
@@ -363,7 +365,7 @@ export function DashboardPanel({
               <tbody className="divide-y divide-slate-800/70">
                 {config.ciudades.map((c) => (
                   <tr key={c.ciudad_id} className="hover:bg-slate-800/30">
-                    <td className="py-3 font-semibold text-white">
+                    <td className="py-2.5 font-semibold text-white">
                       <span className="inline-flex items-center gap-2">
                         <span
                           className={`h-2 w-2 rounded-full ${
@@ -373,12 +375,23 @@ export function DashboardPanel({
                         {c.nombre_ciudad}
                       </span>
                     </td>
-                    <td className="py-3 text-slate-300">
-                      {c.modo_operacion === "SUBASTA_INDRIVE" ? "Subasta inDrive" : "Tarifa Fija"}
+                    <td className="py-2.5">
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() => onToggleCityActive(c.ciudad_id, !c.activa)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                          c.activa
+                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/25"
+                            : "bg-slate-800 text-slate-400 border border-slate-700 hover:text-white"
+                        }`}
+                      >
+                        {c.activa ? "Activa" : "Inactiva"}
+                      </button>
                     </td>
-                    <td className="py-3 font-bold text-lime-400">C${c.precio_km_moto_nio}/km</td>
-                    <td className="py-3 font-bold text-sky-400">C${c.precio_km_carro_nio}/km</td>
-                    <td className="py-3 text-right">
+                    <td className="py-2.5 font-bold text-lime-400">C${c.precio_km_moto_nio}/km</td>
+                    <td className="py-2.5 font-bold text-sky-400">C${c.precio_km_carro_nio}/km</td>
+                    <td className="py-2.5 text-right">
                       <button
                         type="button"
                         disabled={busyAction !== null}

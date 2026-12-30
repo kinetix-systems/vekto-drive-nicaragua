@@ -753,15 +753,25 @@ function sembrarDatosNicaragua(ss) {
     ["CTA-FICOHSA-USD", "Banco Ficohsa Nicaragua", "Vekto Drive Nicaragua Piloto", "2000-1492-8831", "USD", "Cuenta en Dólares (se acredita en Córdobas al tipo de cambio oficial del día).", true]
   ]);
 
-  // 5. Config_Ciudades (Ciudades intermedias Nicaragua — C$20/km Moto, C$40/km Carro, 0% lanzamiento)
+  // 5. Config_Ciudades (Todo el país — 17 departamentos; Piloto inicial activo SOLO en Granada)
   seedIfEmpty(ss, SHEETS.CIUDADES, [
-    ["ESTELI", "Estelí", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 13.0918, -86.3538],
-    ["MATAGALPA", "Matagalpa", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 12.9256, -85.9175],
-    ["JINOTEGA", "Jinotega", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 13.0910, -86.0023],
-    ["CHINANDEGA", "Chinandega", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 6, true, 10, 10, 10, 50, 12.6294, -87.1310],
-    ["JUIGALPA", "Juigalpa", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 12.1063, -85.3645],
-    ["BLUEFIELDS", "Bluefields", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 4, true, 10, 10, 10, 50, 12.0137, -83.7635],
-    ["RIVAS", "Rivas", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 6, true, 10, 10, 10, 50, 11.4372, -85.8263]
+    ["GRANADA", "Granada", true, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 6, true, 10, 10, 10, 50, 11.9344, -85.9560],
+    ["MANAGUA", "Managua", false, "SUBASTA_INDRIVE", 0, 20, 25, 0, 40, 45, 20, 10, 8, true, 10, 10, 10, 50, 12.1150, -86.2362],
+    ["MASAYA", "Masaya", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 11.9744, -86.0942],
+    ["LEON", "León", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 6, true, 10, 10, 10, 50, 12.4347, -86.8780],
+    ["CHINANDEGA", "Chinandega", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 6, true, 10, 10, 10, 50, 12.6294, -87.1310],
+    ["ESTELI", "Estelí", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 13.0918, -86.3538],
+    ["MATAGALPA", "Matagalpa", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 12.9256, -85.9175],
+    ["JINOTEGA", "Jinotega", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 13.0910, -86.0023],
+    ["RIVAS", "Rivas", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 6, true, 10, 10, 10, 50, 11.4372, -85.8263],
+    ["CARAZO", "Jinotepe (Carazo)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 11.8496, -86.1990],
+    ["BOACO", "Boaco", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 12.4722, -85.6586],
+    ["JUIGALPA", "Juigalpa (Chontales)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 12.1063, -85.3645],
+    ["OCOTAL", "Ocotal (Nueva Segovia)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 13.6321, -86.4752],
+    ["SOMOTO", "Somoto (Madriz)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 13.4808, -86.5821],
+    ["SAN_CARLOS", "San Carlos (Río San Juan)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 11.1236, -84.7780],
+    ["BLUEFIELDS", "Bluefields (RACCS)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 4, true, 10, 10, 10, 50, 12.0137, -83.7635],
+    ["BILWI", "Bilwi / Puerto Cabezas (RACCN)", false, "SUBASTA_INDRIVE", 0, 20, 20, 0, 40, 40, 20, 10, 5, true, 10, 10, 10, 50, 14.0351, -83.3888]
   ]);
 
   // 6. Admins_Usuarios (Cuenta SuperAdmin piloto por defecto: admin@vektodrive.ni / VektoAdmin2026!)

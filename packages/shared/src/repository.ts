@@ -44,7 +44,7 @@ import {
   validateNicaraguaPlate,
 } from "./validators.js";
 
-const STORAGE_KEY = "VEKTO_DRIVE_SANDBOX_DB_V2";
+const STORAGE_KEY = "VEKTO_DRIVE_SANDBOX_DB_V3";
 const SYNC_CHANNEL_NAME = "VEKTO_DRIVE_LIVE_SYNC";
 
 export interface VektoRepository {

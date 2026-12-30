@@ -49,6 +49,14 @@ body {
   background: #e2e8f0;
 }
 
+.vekto-map-light .leaflet-tile-pane {
+  filter: saturate(0.88) contrast(1.03) brightness(1.01);
+}
+
+.vekto-map-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(0.75);
+}
+
 /* Scrollbar elegante */
 ::-webkit-scrollbar {
   width: 6px;

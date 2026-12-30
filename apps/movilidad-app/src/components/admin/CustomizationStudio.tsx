@@ -60,7 +60,7 @@ export function CustomizationStudio({
   const [activeTab, setActiveTab] = useState<StudioTab>("marca");
   const [draftGlobal, setDraftGlobal] = useState<GlobalConfig>(config.global);
   const [selectedCityId, setSelectedCityId] = useState<string>(
-    config.ciudades[0]?.ciudad_id || "ESTELI"
+    config.ciudades.find((c) => c.activa)?.ciudad_id || config.ciudades[0]?.ciudad_id || "GRANADA"
   );
   const [simKm, setSimKm] = useState<number>(3.4);
 
@@ -710,6 +710,17 @@ export function CustomizationStudio({
                       />
                     </div>
                   </div>
+                  <label className="flex items-center gap-2 text-xs text-emerald-300 pt-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draftCity.activa}
+                      onChange={(e) =>
+                        setDraftCity({ ...draftCity, activa: e.target.checked })
+                      }
+                      className="accent-emerald-400"
+                    />
+                    Ciudad Activa en la App
+                  </label>
                   <label className="flex items-center gap-2 text-xs text-lime-300 pt-1 cursor-pointer">
                     <input
                       type="checkbox"

@@ -1,6 +1,7 @@
 export * from "./types.js";
 export * from "./validators.js";
 export * from "./fareEngine.js";
+export * from "./places.js";
 export * from "./navigation.js";
 export * from "./presets.js";
 export * from "./seedData.js";

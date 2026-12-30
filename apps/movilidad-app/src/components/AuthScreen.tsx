@@ -121,7 +121,7 @@ export function AuthScreen({
           <VektoLogo size={46} logoUrl={g.logo_url} showWordmark subBrand="DRIVE" />
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-white/10 text-xs text-[#94A3B8]">
             <span className="h-2 w-2 rounded-full bg-[#10B981] animate-pulse" />
-            Red Nicaragua Activa • 7 Ciudades
+            Piloto Activo: Granada • Cobertura Nacional (17 Deptos.)
           </div>
         </div>
 
@@ -134,9 +134,9 @@ export function AuthScreen({
             <span className="text-[#B4F000]">al precio justo.</span>
           </h1>
           <p className="text-base text-[#94A3B8] leading-relaxed">
-            Conectamos pasajeros y conductores verificados en Estelí, Matagalpa, Jinotega,
-            Chinandega, Juigalpa, Bluefields y Rivas con cálculo exacto por kilómetro, navegación
-            Waze/Google Maps y escudo de seguridad en vivo.
+            Lanzamiento piloto en Granada con cobertura preparada para los 17 departamentos de
+            Nicaragua: cálculo exacto por kilómetro, búsqueda inteligente de puntos de referencia,
+            navegación Waze/Google Maps y escudo de seguridad en vivo.
           </p>
 
           <div className="grid grid-cols-3 gap-3 pt-2">
