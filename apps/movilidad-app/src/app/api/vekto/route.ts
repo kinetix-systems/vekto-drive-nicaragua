@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { get, put } from "@vercel/blob";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -64,6 +64,53 @@ async function writeCloudState(state: SandboxDatabaseState): Promise<void> {
   await fs.writeFile(LOCAL_FALLBACK_FILE, serialized, "utf8").catch(() => {});
 }
 
+const REALTIME_SHEETS_SYNC_ACTIONS = new Set([
+  "registerPassenger",
+  "updatePassengerProfile",
+  "registerDriver",
+  "approveDriverOneClick",
+  "requestDriverCorrectionOneClick",
+  "rejectDriverOneClick",
+  "manageDriverStatusOneClick",
+  "createRide",
+  "acceptOffer",
+  "updateRideStatus",
+  "cancelRide",
+  "triggerSOSAlert",
+  "openSupportTicket",
+  "resolveSupportTicket",
+  "submitRechargeRequest",
+  "approveRechargeOneClick",
+  "rejectRechargeOneClick",
+  "upsertCityConfig",
+  "toggleLaunchMode",
+  "updateGlobalConfig",
+]);
+
+async function pushToGoogleSheetsWebhook(state: SandboxDatabaseState): Promise<boolean> {
+  const webhookUrl = process.env.GOOGLE_SHEETS_BACKUP_WEBHOOK_URL;
+  if (!webhookUrl) return false;
+  try {
+    const bundle = stateToSheetsBackupBundle(
+      state,
+      process.env.GOOGLE_SHEETS_BACKUP_ID || VEKTO_GOOGLE_SHEET_ID
+    );
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "syncCloudBackup",
+        secret: process.env.VEKTO_BACKUP_SECRET || "",
+        bundle,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Guarda una copia histórica en Private Vercel Blob (backups/...) y, si existe
  * GOOGLE_SHEETS_BACKUP_WEBHOOK_URL, empuja las pestañas al Google Sheet de respaldo.
@@ -78,7 +125,6 @@ async function performCloudBackup(
 }> {
   const nowSlug = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   let blobBackupPath: string | null = null;
-  let sheetsWebhookSynced = false;
 
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     try {
@@ -94,27 +140,7 @@ async function performCloudBackup(
     }
   }
 
-  const webhookUrl = process.env.GOOGLE_SHEETS_BACKUP_WEBHOOK_URL;
-  if (webhookUrl) {
-    try {
-      const bundle = stateToSheetsBackupBundle(
-        state,
-        process.env.GOOGLE_SHEETS_BACKUP_ID || VEKTO_GOOGLE_SHEET_ID
-      );
-      const res = await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "syncCloudBackup",
-          secret: process.env.VEKTO_BACKUP_SECRET || "",
-          bundle,
-        }),
-      });
-      sheetsWebhookSynced = res.ok;
-    } catch {
-      sheetsWebhookSynced = false;
-    }
-  }
+  const sheetsWebhookSynced = await pushToGoogleSheetsWebhook(state);
 
   return {
     blob_backup_path: blobBackupPath,
@@ -183,10 +209,21 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // Checkpoint automático de seguridad cada 15 minutos cuando hay mutaciones
+    // Sincronización en tiempo real hacia Google Sheets en eventos clave (sin retrasar la respuesta)
+    if (mutated && REALTIME_SHEETS_SYNC_ACTIONS.has(action) && process.env.GOOGLE_SHEETS_BACKUP_WEBHOOK_URL) {
+      const snapshotCopy = structuredClone(state);
+      after(async () => {
+        await pushToGoogleSheetsWebhook(snapshotCopy);
+      });
+    }
+
+    // Checkpoint automático de seguridad en Vercel Blob cada 15 minutos cuando hay mutaciones
     if (mutated && Date.now() - lastAutoBackupTs > 15 * 60 * 1000) {
       lastAutoBackupTs = Date.now();
-      performCloudBackup(state, "AUTO_CHECKPOINT").catch(() => {});
+      const snapshotCopy = structuredClone(state);
+      after(async () => {
+        await performCloudBackup(snapshotCopy, "AUTO_CHECKPOINT");
+      });
     }
 
     return data;
