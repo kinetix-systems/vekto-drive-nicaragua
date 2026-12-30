@@ -19,7 +19,7 @@ import {
   Wallet,
 } from "lucide-react";
 import type { AppConfigBundle, DashboardSnapshot } from "@vekto/shared";
-import { formatCordobas } from "@vekto/shared";
+import { formatCordobas, VEKTO_GOOGLE_SHEET_URL } from "@vekto/shared";
 
 interface DashboardPanelProps {
   config: AppConfigBundle;
@@ -125,8 +125,17 @@ export function DashboardPanel({
               className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <HardDrive className="h-3.5 w-3.5" />
-              Backup Drive 1-Clic
+              Backup Cloud 1-Clic
             </button>
+            <a
+              href={VEKTO_GOOGLE_SHEET_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3.5 py-2 rounded-xl bg-lime-400/15 hover:bg-lime-400/25 border border-lime-400/35 text-lime-300 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+              Google Sheet Respaldo
+            </a>
           </div>
         </div>
 

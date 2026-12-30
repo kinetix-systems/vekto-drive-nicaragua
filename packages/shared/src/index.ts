@@ -5,5 +5,6 @@ export * from "./places.js";
 export * from "./navigation.js";
 export * from "./presets.js";
 export * from "./seedData.js";
+export * from "./sheetsBackup.js";
 export * from "./engine.js";
 export * from "./repository.js";

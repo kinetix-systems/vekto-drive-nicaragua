@@ -16,7 +16,8 @@
     "build:movilidad": "npm run build --workspace=@vekto/movilidad-app",
     "typecheck": "npm run typecheck --workspace=@vekto/shared && npm run typecheck --workspace=@vekto/admin-webapp && npm run typecheck --workspace=@vekto/movilidad-app",
     "lint": "npm run lint --workspace=@vekto/admin-webapp && npm run lint --workspace=@vekto/movilidad-app",
-    "simulate:e2e": "node scripts/simulate-e2e.mjs"
+    "simulate:e2e": "node scripts/simulate-e2e.mjs",
+    "backup:sheets": "node scripts/sync-cloud-to-sheets.mjs"
   },
   "engines": {
     "node": ">=20.0.0",

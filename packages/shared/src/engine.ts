@@ -7,6 +7,7 @@
 import { calculateFareEstimate, haversineKm } from "./fareEngine.js";
 import { buildWhatsAppUrl, interpolateTemplate } from "./navigation.js";
 import type { SandboxDatabaseState } from "./seedData.js";
+import { stateToSheetsBackupBundle } from "./sheetsBackup.js";
 import type {
   AdminRole,
   AdminSession,
@@ -1488,6 +1489,15 @@ export function executeVektoAction(
           creado_en: now,
         },
         mutated: true,
+      };
+    }
+
+    case "getSheetsBackupBundle": {
+      requireAdmin(token, ["SUPERADMIN", "FINANZAS"]);
+      const sheetId = payload.spreadsheet_id ? String(payload.spreadsheet_id) : undefined;
+      return {
+        data: stateToSheetsBackupBundle(state, sheetId),
+        mutated: expiredAny,
       };
     }
 
