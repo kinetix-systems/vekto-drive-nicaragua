@@ -1,0 +1,25 @@
+{
+  "name": "vekto-drive-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plataforma de Movilidad Urbana (Motos, Carros y Envíos) para Nicaragua — Piloto con WebApp Movilidad + WebApp Admin + Backend Google Apps Script",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:movilidad": "npm run dev --workspace=@vekto/movilidad-app",
+    "dev:admin": "npm run dev --workspace=@vekto/admin-webapp",
+    "build": "npm run build --workspace=@vekto/shared && npm run build --workspace=@vekto/admin-webapp && npm run build --workspace=@vekto/movilidad-app",
+    "build:shared": "npm run build --workspace=@vekto/shared",
+    "build:admin": "npm run build --workspace=@vekto/admin-webapp",
+    "build:movilidad": "npm run build --workspace=@vekto/movilidad-app",
+    "typecheck": "npm run typecheck --workspace=@vekto/shared && npm run typecheck --workspace=@vekto/admin-webapp && npm run typecheck --workspace=@vekto/movilidad-app",
+    "lint": "npm run lint --workspace=@vekto/admin-webapp && npm run lint --workspace=@vekto/movilidad-app",
+    "simulate:e2e": "node scripts/simulate-e2e.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

@@ -1,0 +1,48 @@
+import type { ThemePreset } from "./types.js";
+
+export const THEME_PRESETS: ThemePreset[] = [
+  {
+    id: "vekto-oficial-claro",
+    nombre: "Vekto Oficial (Claro Solar)",
+    descripcion: "Obsidiana #0B1120 + Volt Lima #B4F000 + Esmeralda #059669 sobre Blanco Nube — Máxima legibilidad bajo sol intenso",
+    color_primario: "#B4F000",
+    color_secundario: "#0B1120",
+    color_acento: "#059669",
+    color_ruta: "#0EA5E9",
+    color_fondo: "#F8FAFC",
+    tema_default: "LIGHT",
+  },
+  {
+    id: "vekto-obsidiana-nocturno",
+    nombre: "Vekto Obsidiana (Nocturno)",
+    descripcion: "Modo oscuro oficial #0B1120 con tarjetas Gris Asfalto #151E32 y acentos Volt Lima #B4F000",
+    color_primario: "#B4F000",
+    color_secundario: "#151E32",
+    color_acento: "#059669",
+    color_ruta: "#0EA5E9",
+    color_fondo: "#0B1120",
+    tema_default: "DARK",
+  },
+  {
+    id: "esmeralda-ruta",
+    nombre: "Esmeralda Pro",
+    descripcion: "Limpio, fresco y confiable para movilidad urbana",
+    color_primario: "#10B981",
+    color_secundario: "#064E3B",
+    color_acento: "#059669",
+    color_ruta: "#0EA5E9",
+    color_fondo: "#071312",
+    tema_default: "DARK",
+  },
+  {
+    id: "azul-nica",
+    nombre: "Azul Nica",
+    descripcion: "Inspiración azul y blanco con máxima legibilidad diurna",
+    color_primario: "#2563EB",
+    color_secundario: "#0B1120",
+    color_acento: "#0EA5E9",
+    color_ruta: "#0EA5E9",
+    color_fondo: "#F8FAFC",
+    tema_default: "LIGHT",
+  },
+];

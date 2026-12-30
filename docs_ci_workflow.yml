@@ -1,0 +1,48 @@
+name: CI — Lint, Typecheck & Build
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify Shared, Admin WebApp & Movilidad PWA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Build @vekto/shared
+        run: npm run build:shared
+
+      - name: Typecheck all packages & apps
+        run: npm run typecheck
+
+      - name: Lint Admin WebApp & Movilidad App
+        run: npm run lint
+
+      - name: Build Admin WebApp (apps/admin-webapp)
+        run: npm run build:admin
+        env:
+          NEXT_PUBLIC_FORCE_SANDBOX: "true"
+
+      - name: Build Movilidad PWA (apps/movilidad-app)
+        run: npm run build:movilidad
+        env:
+          NEXT_PUBLIC_FORCE_SANDBOX: "true"
