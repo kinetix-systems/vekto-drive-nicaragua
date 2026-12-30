@@ -6,6 +6,13 @@
   --font-display: var(--font-display), ui-sans-serif, system-ui, sans-serif;
 }
 
+html,
+body {
+  height: 100%;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .font-display {
   font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif;
 }
@@ -14,7 +21,38 @@
   font-variant-numeric: tabular-nums;
 }
 
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Prevenir zoom automático incómodo en Safari iOS al enfocar inputs */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 .leaflet-container {
   font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   z-index: 10;
+  background: #e2e8f0;
+}
+
+/* Scrollbar elegante */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 9999px;
 }

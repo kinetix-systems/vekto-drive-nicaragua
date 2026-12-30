@@ -48,7 +48,7 @@ const STORAGE_KEY = "VEKTO_DRIVE_SANDBOX_DB_V2";
 const SYNC_CHANNEL_NAME = "VEKTO_DRIVE_LIVE_SYNC";
 
 export interface VektoRepository {
-  readonly mode: "GAS" | "SANDBOX";
+  readonly mode: "CLOUD" | "GAS" | "SANDBOX";
 
   // Config & Personalización
   getAppConfig(): Promise<AppConfigBundle>;
@@ -1806,23 +1806,34 @@ class SandboxRepository implements VektoRepository {
 // ============================================================================
 
 class GasApiRepository implements VektoRepository {
-  public readonly mode = "GAS" as const;
+  public readonly mode: "CLOUD" | "GAS";
   private readonly baseUrl: string;
   private readonly apiKey: string;
 
-  constructor(baseUrl: string, apiKey = "") {
+  constructor(baseUrl: string, apiKey = "", mode: "CLOUD" | "GAS" = "GAS") {
     this.baseUrl = baseUrl;
     this.apiKey = apiKey;
+    this.mode = mode;
   }
 
   private async post<T>(action: string, payload: unknown = {}, token = ""): Promise<T> {
     const res = await fetch(this.baseUrl, {
       method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      headers: {
+        "Content-Type": this.mode === "CLOUD" ? "application/json" : "text/plain;charset=utf-8",
+      },
+      cache: "no-store",
       body: JSON.stringify({ action, payload, token, apiKey: this.apiKey }),
     });
     if (!res.ok) {
-      throw new Error(`Error de red GAS (${res.status}). Verifica la URL de despliegue.`);
+      let errDetail = `Error de conexión (${res.status}).`;
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson.error) errDetail = errJson.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(errDetail);
     }
     const json = (await res.json()) as ApiResponse<T>;
     if (!json.ok) {
@@ -2129,11 +2140,22 @@ export function getVektoRepository(): VektoRepository {
   const apiKey =
     typeof process !== "undefined" ? process.env.NEXT_PUBLIC_API_KEY || "" : "";
 
-  if (gasUrl && !forceSandbox) {
-    cachedRepo = new GasApiRepository(gasUrl, apiKey);
-  } else {
+  if (forceSandbox) {
     cachedRepo = new SandboxRepository();
+    return cachedRepo;
   }
+  if (gasUrl) {
+    cachedRepo = new GasApiRepository(gasUrl, apiKey, "GAS");
+    return cachedRepo;
+  }
+  if (typeof window !== "undefined") {
+    // En producción web: usa SIEMPRE el backend real persistente en la nube (/api/vekto)
+    const cloudBase =
+      (typeof process !== "undefined" && process.env.NEXT_PUBLIC_CLOUD_API_URL) || "/api/vekto";
+    cachedRepo = new GasApiRepository(cloudBase, apiKey, "CLOUD");
+    return cachedRepo;
+  }
+  cachedRepo = new SandboxRepository();
   return cachedRepo;
 }
 

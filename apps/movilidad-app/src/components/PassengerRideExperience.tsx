@@ -354,9 +354,9 @@ export function PassengerRideExperience({
   const priceColor = isLightTheme ? "#059669" : "#B4F000";
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-105px)] relative">
-      {/* Mapa Interactivo Leaflet / OSRM con polilínea Cian Vector (#0EA5E9) */}
-      <div className="relative h-[40vh] min-h-[250px] w-full">
+    <div className="flex flex-col lg:block min-h-[calc(100dvh-64px)] lg:h-[calc(100dvh-64px)] relative overflow-hidden">
+      {/* Mapa Interactivo Full-Bleed (CartoDB Voyager / Dark Matter + OSRM) */}
+      <div className="relative h-[44vh] min-h-[270px] lg:h-full w-full">
         <InteractiveMap
           center={[city.lat_centro, city.lng_centro]}
           origin={{
@@ -381,6 +381,7 @@ export function PassengerRideExperience({
           routeGeometry={routeGeom}
           routeColor={routeCyan}
           accentColor="#B4F000"
+          darkTiles={!isLightTheme}
           onMapClick={(lat, lng) => {
             if (ride) return;
             if (pinMode === "ORIGEN") {
@@ -400,28 +401,29 @@ export function PassengerRideExperience({
           className="h-full w-full"
         />
 
-        <div className="absolute top-3 left-3 z-20 px-3 py-1.5 rounded-full bg-[#0B1120]/95 border border-[#1E293B] text-white text-xs font-display font-extrabold tabular-nums flex items-center gap-1.5 shadow-lg">
+        {/* Pill flotante ruta real */}
+        <div className="absolute top-3.5 left-3.5 lg:left-[460px] z-20 px-3.5 py-2 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-xs font-display font-extrabold tabular-nums flex items-center gap-2 shadow-xl">
           <Navigation className="h-3.5 w-3.5 text-[#0EA5E9]" />
           {(ride ? ride.distancia_km : routeKm).toFixed(1)} km • ~{ride ? ride.duracion_min : routeMin} min
-          <span className="text-[9px] text-[#94A3B8] font-normal">
-            ({routeSource === "OSRM" ? "OSRM" : "GPS"})
+          <span className="text-[10px] text-[#94A3B8] font-medium">
+            {routeSource === "OSRM" ? "Ruta Real" : "GPS"}
           </span>
         </div>
 
-        <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+        <div className="absolute top-3.5 right-3.5 z-20 flex items-center gap-2">
           {!ride && (
             <button
               type="button"
               onClick={() => setPinMode((m) => (m === "ORIGEN" ? "DESTINO" : "ORIGEN"))}
-              className="px-3 py-1.5 rounded-full bg-[#0B1120]/95 border border-[#1E293B] text-white text-[11px] font-bold shadow-lg cursor-pointer"
+              className="px-3.5 py-2 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white text-[11px] font-semibold shadow-xl cursor-pointer"
             >
-              Tocando mapa: <strong className="text-[#B4F000]">{pinMode}</strong>
+              Marcar: <strong className="text-[#B4F000]">{pinMode}</strong>
             </button>
           )}
           <button
             type="button"
             onClick={() => setShowHistory((v) => !v)}
-            className="p-2 rounded-full bg-[#0B1120]/95 border border-[#1E293B] text-white shadow-lg cursor-pointer"
+            className="h-9 w-9 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white shadow-xl flex items-center justify-center cursor-pointer"
             title="Historial de viajes"
           >
             <History className="h-4 w-4" />
@@ -429,11 +431,13 @@ export function PassengerRideExperience({
         </div>
       </div>
 
-      {/* Bottom Sheet Principal */}
+      {/* Panel Flotante Adaptativo: Bottom Sheet en Móvil/Tablet · Dock Izquierdo Glass en PC */}
       <div
-        className="flex-1 -mt-5 rounded-t-3xl relative z-20 p-4 pb-24 max-w-xl w-full mx-auto shadow-2xl border-t"
+        className="flex-1 -mt-6 lg:mt-0 lg:absolute lg:top-4 lg:left-4 lg:bottom-4 lg:w-[430px] lg:overflow-y-auto rounded-t-[30px] lg:rounded-[28px] relative z-20 p-5 pb-24 lg:pb-6 max-w-xl w-full mx-auto lg:mx-0 shadow-[0_-12px_40px_rgba(11,17,32,0.18)] lg:shadow-[0_24px_60px_rgba(11,17,32,0.32)] border"
         style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
       >
+        {/* Indicador visual drag-handle en móvil */}
+        <div className="w-10 h-1 rounded-full bg-slate-300/60 mx-auto mb-3.5 lg:hidden" />
         {actionError && (
           <div className="mb-3 p-3 rounded-2xl bg-[#FEF2F2] border border-[#EF4444]/40 text-[#B91C1C] text-xs font-semibold flex items-start gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#EF4444]" />

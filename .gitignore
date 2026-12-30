@@ -31,3 +31,5 @@ Thumbs.db
 
 .github/workflows/
 .vercel/
+.vercel
+.env*
