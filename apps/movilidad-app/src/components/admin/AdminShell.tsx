@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   MapPin,
   X,
+  Users,
 } from "lucide-react";
 import type {
   AdminLog,
@@ -25,10 +26,13 @@ import type {
   Coupon,
   DashboardSnapshot,
   DocRequirement,
+  Driver,
   DriverQueueItem,
   GlobalConfig,
+  Passenger,
   SupportTicket,
   TemplateItem,
+  Vehicle,
   WalletMovement,
 } from "@vekto/shared";
 import { getVektoRepository, subscribeSandboxSync } from "@vekto/shared";
@@ -37,9 +41,10 @@ import { CustomizationStudio } from "./CustomizationStudio";
 import { DriverApprovalQueuePanel } from "./DriverApprovalQueuePanel";
 import { SupportInboxPanel } from "./SupportInboxPanel";
 import { FinanceWalletPanel } from "./FinanceWalletPanel";
+import { UserManagementPanel } from "./UserManagementPanel";
 import { VektoLogo } from "./VektoLogo";
 
-type AdminNavTab = "dashboard" | "personalizacion" | "cola48h" | "soporte" | "finanzas";
+type AdminNavTab = "dashboard" | "personalizacion" | "cola48h" | "usuarios" | "soporte" | "finanzas";
 
 interface AdminShellProps {
   session: AdminSession;
@@ -52,6 +57,10 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
   const [config, setConfig] = useState<AppConfigBundle | null>(null);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [queue, setQueue] = useState<DriverQueueItem[]>([]);
+  const [usersDir, setUsersDir] = useState<{
+    pasajeros: Passenger[];
+    conductores: Array<Driver & { vehiculos: Vehicle[] }>;
+  }>({ pasajeros: [], conductores: [] });
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [financeData, setFinanceData] = useState<{
     cupones: Coupon[];
@@ -71,18 +80,20 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [cfg, snap, drvQueue, tktList, fin] = await Promise.all([
+      const [cfg, snap, drvQueue, tktList, fin, dir] = await Promise.all([
         repo.getAppConfig(),
         repo.getDashboardSnapshot(session.token),
         repo.getDriverApprovalQueue("TODOS", session.token),
         repo.getSupportTickets({}, session.token),
         repo.getCouponsAndLogs(session.token),
+        repo.getUsersDirectory(session.token),
       ]);
       setConfig(cfg);
       setSnapshot(snap);
       setQueue(drvQueue);
       setTickets(tktList);
       setFinanceData(fin);
+      setUsersDir(dir);
     } catch (err) {
       showToast("err", err instanceof Error ? err.message : "Error cargando datos");
     }
@@ -204,6 +215,11 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
       icon: <ClipboardCheck className="h-4 w-4" />,
       badge: snapshot.kpis.pendientes_sla_48h,
       badgeTone: "bg-amber-400 text-slate-950",
+    },
+    {
+      id: "usuarios",
+      label: "Usuarios / Alta Manual",
+      icon: <Users className="h-4 w-4" />,
     },
     {
       id: "soporte",
@@ -574,6 +590,36 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
                   `Acción ${accion} aplicada en 1 clic.`
                 );
               }}
+            />
+          )}
+
+          {activeTab === "usuarios" && (
+            <UserManagementPanel
+              config={config}
+              pasajeros={usersDir.pasajeros}
+              conductores={usersDir.conductores}
+              busy={busyAction !== null}
+              onCreatePassenger={(payload) =>
+                runAction(
+                  "create-pax",
+                  () => repo.adminCreatePassenger(payload, session.token),
+                  "Pasajero registrado manualmente y sincronizado."
+                )
+              }
+              onCreateDriver={(payload) =>
+                runAction(
+                  "create-drv",
+                  () => repo.adminCreateDriver(payload, session.token),
+                  "Conductor registrado manualmente y sincronizado."
+                )
+              }
+              onResetPassword={(payload) =>
+                runAction(
+                  "reset-pass",
+                  () => repo.adminResetUserPassword(payload, session.token),
+                  "Contraseña restablecida correctamente."
+                )
+              }
             />
           )}
 

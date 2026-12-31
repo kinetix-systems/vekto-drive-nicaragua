@@ -33,6 +33,7 @@ export interface SandboxDatabaseState {
   calificaciones: Rating[];
   cupones: Coupon[];
   admins_logs: AdminLog[];
+  user_credentials?: Record<string, string>;
 }
 
 function hoursOffsetIso(hours: number): string {

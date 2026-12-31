@@ -42,8 +42,7 @@ export function AuthScreen({
 
   const [tab, setTab] = useState<"PASAJERO" | "CONDUCTOR">("PASAJERO");
   const [phone, setPhone] = useState("+505 ");
-  const [pinOrOtp, setPinOrOtp] = useState("");
-  const [otpSent, setOtpSent] = useState<string | null>(null);
+  const [passengerPassword, setPassengerPassword] = useState("");
   const [isRegisteringPax, setIsRegisteringPax] = useState(false);
   const [nombre, setNombre] = useState("");
   const [apellido, setApellido] = useState("");
@@ -53,30 +52,19 @@ export function AuthScreen({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleRequestOtp() {
-    setError("");
-    setLoading(true);
-    try {
-      const res = await repo.requestPassengerOtp(phone);
-      setPhone(res.telefono_ni);
-      setOtpSent(res.otp_sandbox);
-      setPinOrOtp(res.otp_sandbox);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Verifica tu número +505");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function handlePassengerSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (passengerPassword.trim().length < 4) {
+      setError("Ingresa una contraseña de al menos 4 caracteres.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await repo.authPassenger({
         telefono_ni: phone,
-        pin: pinOrOtp || "1234",
-        otp: pinOrOtp || "1234",
+        pin: passengerPassword.trim(),
+        otp: passengerPassword.trim(),
         nombre: isRegisteringPax ? nombre : undefined,
         apellido: isRegisteringPax ? apellido : undefined,
         correo: isRegisteringPax ? correo : undefined,
@@ -310,46 +298,32 @@ export function AuthScreen({
                   <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
                     Número de Celular
                   </label>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Phone className="h-4 w-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="tel"
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="+505 8888-0000"
-                        className="w-full min-h-[50px] rounded-2xl pl-10 pr-3.5 text-sm bg-[#0B1120] border border-white/10 text-white placeholder-[#475569] focus:outline-none focus:border-[#B4F000] transition"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRequestOtp}
-                      className="px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-bold text-[#B4F000] shrink-0 cursor-pointer transition"
-                    >
-                      Código
-                    </button>
+                  <div className="relative">
+                    <Phone className="h-4 w-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+505 8888-0000"
+                      className="w-full min-h-[50px] rounded-2xl pl-10 pr-3.5 text-sm bg-[#0B1120] border border-white/10 text-white placeholder-[#475569] focus:outline-none focus:border-[#B4F000] transition"
+                    />
                   </div>
-                  {otpSent && (
-                    <p className="text-[11px] text-[#10B981] mt-1.5 font-medium">
-                      Código de verificación generado: <strong className="tabular-nums">{otpSent}</strong>
-                    </p>
-                  )}
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
-                    {isRegisteringPax ? "Crea un PIN de Acceso (4 dígitos)" : "PIN de Acceso (4 dígitos)"}
+                    {isRegisteringPax ? "Crea tu Contraseña (mín. 4 caracteres)" : "Tu Contraseña"}
                   </label>
                   <div className="relative">
                     <KeyRound className="h-4 w-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="password"
-                      inputMode="numeric"
                       required
-                      value={pinOrOtp}
-                      onChange={(e) => setPinOrOtp(e.target.value)}
-                      placeholder="••••"
+                      minLength={4}
+                      value={passengerPassword}
+                      onChange={(e) => setPassengerPassword(e.target.value)}
+                      placeholder="Escribe tu contraseña"
                       className="w-full min-h-[50px] rounded-2xl pl-10 pr-3.5 text-sm bg-[#0B1120] border border-white/10 text-white placeholder-[#475569] focus:outline-none focus:border-[#B4F000] transition"
                     />
                   </div>

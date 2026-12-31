@@ -47,6 +47,7 @@ const READ_ONLY_ACTIONS = new Set([
   "getDashboardSnapshot",
   "getDriverApprovalQueue",
   "getCouponsAndLogs",
+  "getUsersDirectory",
 ]);
 
 async function readCloudState(preferCache = false): Promise<SandboxDatabaseState> {
@@ -109,7 +110,11 @@ const REALTIME_SHEETS_SYNC_ACTIONS = new Set([
   "authPassenger",
   "registerPassenger",
   "updatePassengerProfile",
+  "submitDriverApplication",
   "registerDriver",
+  "adminCreatePassenger",
+  "adminCreateDriver",
+  "adminResetUserPassword",
   "approveDriverOneClick",
   "requestDriverCorrectionOneClick",
   "rejectDriverOneClick",
@@ -273,7 +278,7 @@ export async function POST(req: NextRequest) {
             await notifyNewPassengerTelegram(newPax);
           });
         }
-      } else if (action === "registerDriver") {
+      } else if (action === "submitDriverApplication" || action === "registerDriver") {
         const reg = data as { conductor?: Driver; vehiculo?: Vehicle };
         const newDriver = reg?.conductor;
         const newVehicle = reg?.vehiculo || null;

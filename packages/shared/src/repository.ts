@@ -7,6 +7,7 @@
 
 import { calculateFareEstimate, haversineKm } from "./fareEngine.js";
 import { buildWhatsAppUrl, interpolateTemplate } from "./navigation.js";
+import { executeVektoAction } from "./engine.js";
 import { createInitialSandboxState, type SandboxDatabaseState } from "./seedData.js";
 import type {
   AdminLog,
@@ -298,6 +299,42 @@ export interface VektoRepository {
     adminToken: string
   ): Promise<{ cupones: Coupon[]; recargas: WalletMovement[]; logs: AdminLog[] }>;
   upsertCoupon(cupon: Coupon, adminToken: string): Promise<Coupon>;
+  getUsersDirectory(
+    adminToken: string
+  ): Promise<{ pasajeros: Passenger[]; conductores: Array<Driver & { vehiculos: Vehicle[] }> }>;
+  adminCreatePassenger(
+    payload: {
+      telefono_ni: string;
+      nombre: string;
+      apellido: string;
+      password: string;
+      correo?: string;
+      cedula_numero?: string;
+    },
+    adminToken: string
+  ): Promise<{ pasajero: Passenger; whatsapp_url: string }>;
+  adminCreateDriver(
+    payload: {
+      telefono_ni: string;
+      nombre_completo: string;
+      password: string;
+      ciudad_id: string;
+      modalidad: Driver["modalidad"];
+      cedula_numero?: string;
+      licencia_numero?: string;
+      aprobar_inmediato?: boolean;
+      vehiculo?: Partial<Vehicle>;
+    },
+    adminToken: string
+  ): Promise<{ conductor: Driver; vehiculo: Vehicle; whatsapp_url: string }>;
+  adminResetUserPassword(
+    payload: {
+      rol: "PASAJERO" | "CONDUCTOR";
+      usuario_id: string;
+      nueva_password: string;
+    },
+    adminToken: string
+  ): Promise<{ ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; whatsapp_url: string }>;
   resetSandboxData?(): void;
 }
 
@@ -1799,6 +1836,59 @@ class SandboxRepository implements VektoRepository {
     this.writeState(state);
     return item;
   }
+
+  async getUsersDirectory(adminToken: string) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "getUsersDirectory", {}, adminToken);
+    return res.data as { pasajeros: Passenger[]; conductores: Array<Driver & { vehiculos: Vehicle[] }> };
+  }
+
+  async adminCreatePassenger(
+    payload: {
+      telefono_ni: string;
+      nombre: string;
+      apellido: string;
+      password: string;
+      correo?: string;
+      cedula_numero?: string;
+    },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminCreatePassenger", payload, adminToken);
+    this.writeState(state);
+    return res.data as { pasajero: Passenger; whatsapp_url: string };
+  }
+
+  async adminCreateDriver(
+    payload: {
+      telefono_ni: string;
+      nombre_completo: string;
+      password: string;
+      ciudad_id: string;
+      modalidad: Driver["modalidad"];
+      cedula_numero?: string;
+      licencia_numero?: string;
+      aprobar_inmediato?: boolean;
+      vehiculo?: Partial<Vehicle>;
+    },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminCreateDriver", payload, adminToken);
+    this.writeState(state);
+    return res.data as { conductor: Driver; vehiculo: Vehicle; whatsapp_url: string };
+  }
+
+  async adminResetUserPassword(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; nueva_password: string },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminResetUserPassword", payload, adminToken);
+    this.writeState(state);
+    return res.data as { ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; whatsapp_url: string };
+  }
 }
 
 // ============================================================================
@@ -2126,6 +2216,60 @@ class GasApiRepository implements VektoRepository {
   }
   upsertCoupon(cupon: Coupon, adminToken: string) {
     return this.post<Coupon>("upsertCoupon", { cupon }, adminToken);
+  }
+  getUsersDirectory(adminToken: string) {
+    return this.post<{ pasajeros: Passenger[]; conductores: Array<Driver & { vehiculos: Vehicle[] }> }>(
+      "getUsersDirectory",
+      {},
+      adminToken
+    );
+  }
+  adminCreatePassenger(
+    payload: {
+      telefono_ni: string;
+      nombre: string;
+      apellido: string;
+      password: string;
+      correo?: string;
+      cedula_numero?: string;
+    },
+    adminToken: string
+  ) {
+    return this.post<{ pasajero: Passenger; whatsapp_url: string }>(
+      "adminCreatePassenger",
+      payload,
+      adminToken
+    );
+  }
+  adminCreateDriver(
+    payload: {
+      telefono_ni: string;
+      nombre_completo: string;
+      password: string;
+      ciudad_id: string;
+      modalidad: Driver["modalidad"];
+      cedula_numero?: string;
+      licencia_numero?: string;
+      aprobar_inmediato?: boolean;
+      vehiculo?: Partial<Vehicle>;
+    },
+    adminToken: string
+  ) {
+    return this.post<{ conductor: Driver; vehiculo: Vehicle; whatsapp_url: string }>(
+      "adminCreateDriver",
+      payload,
+      adminToken
+    );
+  }
+  adminResetUserPassword(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; nueva_password: string },
+    adminToken: string
+  ) {
+    return this.post<{ ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; whatsapp_url: string }>(
+      "adminResetUserPassword",
+      payload,
+      adminToken
+    );
   }
 }
 

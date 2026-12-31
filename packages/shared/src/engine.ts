@@ -83,6 +83,44 @@ function genId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${rand}`;
 }
 
+function hashUserPassword(raw: string): string {
+  const clean = `VEKTO_NI_SALT_2026:${String(raw || "").trim()}`;
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `VKH_${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36).toUpperCase()}`;
+}
+
+function setUserPassword(
+  state: SandboxDatabaseState,
+  role: "PASAJERO" | "CONDUCTOR",
+  id: string,
+  plainPassword: string
+) {
+  if (!state.user_credentials) state.user_credentials = {};
+  state.user_credentials[`${role}:${id}`] = hashUserPassword(plainPassword);
+}
+
+function verifyUserPassword(
+  state: SandboxDatabaseState,
+  role: "PASAJERO" | "CONDUCTOR",
+  id: string,
+  plainPassword: string
+): boolean {
+  const stored = state.user_credentials?.[`${role}:${id}`];
+  const candidate = String(plainPassword || "").trim();
+  if (!stored) {
+    return candidate.length >= 4;
+  }
+  return stored === hashUserPassword(candidate);
+}
+
 function parseAdminToken(token?: string): AdminSession["admin"] | null {
   if (!token || !token.startsWith("VEKTO_ADMIN:")) return null;
   const email = token.replace("VEKTO_ADMIN:", "");
@@ -361,14 +399,26 @@ export function executeVektoAction(
 
     case "authPassenger": {
       const telefono = normalizeNicaraguaPhone(String(payload.telefono_ni || ""));
+      const rawPassword = String(payload.password || payload.pin || payload.otp || "").trim();
+      if (rawPassword.length < 4) {
+        throw new Error("Ingresa una contraseña de al menos 4 caracteres.");
+      }
       const existing = state.pasajeros.find((p) => p.telefono_ni === telefono);
       if (existing) {
         if (existing.estado !== "ACTIVO") {
           throw new Error("Tu cuenta se encuentra suspendida. Contacta a Soporte.");
         }
+        if (!verifyUserPassword(state, "PASAJERO", existing.pasajero_id, rawPassword)) {
+          throw new Error("Contraseña incorrecta. Verifica tu contraseña o solicita restablecerla en Soporte.");
+        }
+        let savedCred = false;
+        if (!state.user_credentials?.[`PASAJERO:${existing.pasajero_id}`]) {
+          setUserPassword(state, "PASAJERO", existing.pasajero_id, rawPassword);
+          savedCred = true;
+        }
         return {
           data: { token: `VEKTO_PAX:${existing.pasajero_id}`, pasajero: existing, es_nuevo: false },
-          mutated: expiredAny,
+          mutated: expiredAny || savedCred,
         };
       }
       const nombre = String(payload.nombre || "").trim();
@@ -393,6 +443,7 @@ export function executeVektoAction(
         fecha_registro: now,
       };
       state.pasajeros.push(created);
+      setUserPassword(state, "PASAJERO", created.pasajero_id, rawPassword);
       return {
         data: { token: `VEKTO_PAX:${created.pasajero_id}`, pasajero: created, es_nuevo: true },
         mutated: true,
@@ -421,14 +472,26 @@ export function executeVektoAction(
 
     case "loginDriver": {
       const telefono = normalizeNicaraguaPhone(String(payload.telefono_ni || ""));
+      const rawPassword = String(payload.password || "").trim();
+      if (rawPassword.length < 4) {
+        throw new Error("Ingresa tu contraseña de conductor (mínimo 4 caracteres).");
+      }
       const driver = state.conductores.find((d) => d.telefono_ni === telefono);
-      if (!driver) throw new Error("No existe una cuenta de conductor con ese número +505.");
+      if (!driver) throw new Error("No existe una cuenta de conductor con ese número de celular.");
+      if (!verifyUserPassword(state, "CONDUCTOR", driver.conductor_id, rawPassword)) {
+        throw new Error("Contraseña incorrecta. Verifica tu contraseña o solicita restablecerla al Admin.");
+      }
+      let savedCred = false;
+      if (!state.user_credentials?.[`CONDUCTOR:${driver.conductor_id}`]) {
+        setUserPassword(state, "CONDUCTOR", driver.conductor_id, rawPassword);
+        savedCred = true;
+      }
       const vehiculos = state.vehiculos.filter(
         (v) => v.conductor_id === driver.conductor_id && v.activo
       );
       return {
         data: { token: `VEKTO_DRV:${driver.conductor_id}`, conductor: driver, vehiculos },
-        mutated: expiredAny,
+        mutated: expiredAny || savedCred,
       };
     }
 
@@ -516,6 +579,10 @@ export function executeVektoAction(
 
       state.conductores.push(conductor);
       state.vehiculos.push(vehiculo);
+      const drvPassword = String(payload.password || "").trim();
+      if (drvPassword.length >= 4) {
+        setUserPassword(state, "CONDUCTOR", conductorId, drvPassword);
+      }
       return {
         data: { token: `VEKTO_DRV:${conductorId}`, conductor, vehiculo, sla_limite_48h: limit48h },
         mutated: true,
@@ -1498,6 +1565,214 @@ export function executeVektoAction(
       return {
         data: stateToSheetsBackupBundle(state, sheetId),
         mutated: expiredAny,
+      };
+    }
+
+    case "getUsersDirectory": {
+      requireAdmin(token);
+      return {
+        data: {
+          pasajeros: state.pasajeros,
+          conductores: state.conductores.map((c) => ({
+            ...c,
+            vehiculos: state.vehiculos.filter((v) => v.conductor_id === c.conductor_id),
+          })),
+        },
+        mutated: expiredAny,
+      };
+    }
+
+    case "adminCreatePassenger": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "SOPORTE", "VALIDADOR"]);
+      const telefono = normalizeNicaraguaPhone(String(payload.telefono_ni || ""));
+      if (state.pasajeros.some((p) => p.telefono_ni === telefono)) {
+        throw new Error("Ya existe un pasajero registrado con ese número de celular.");
+      }
+      const nombre = String(payload.nombre || "").trim();
+      const apellido = String(payload.apellido || "").trim();
+      const password = String(payload.password || "").trim();
+      if (!nombre || !apellido) throw new Error("Nombre y apellido son obligatorios.");
+      if (password.length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres.");
+      let cedula = "";
+      if (String(payload.cedula_numero || "").trim()) {
+        cedula = validateNicaraguaCedula(String(payload.cedula_numero));
+      }
+      const created: Passenger = {
+        pasajero_id: genId("PAS"),
+        telefono_ni: telefono,
+        nombre,
+        apellido,
+        correo: String(payload.correo || "").trim(),
+        foto_url: "",
+        cedula_numero: cedula,
+        cedula_verificada: Boolean(cedula),
+        contactos_emergencia: [],
+        direcciones_favoritas: [],
+        calificacion_promedio: 5.0,
+        total_viajes: 0,
+        estado: "ACTIVO",
+        fecha_registro: now,
+      };
+      state.pasajeros.unshift(created);
+      setUserPassword(state, "PASAJERO", created.pasajero_id, password);
+      pushAuditLog(state, admin, "ALTA_MANUAL_PASAJERO", "Pasajeros", created.pasajero_id, {
+        nombre: `${nombre} ${apellido}`,
+        telefono,
+      });
+      const waMsg = `Hola ${nombre}, tu cuenta en Vekto Drive fue creada. Ingresa en https://vekto-drive-app.vercel.app con tu celular ${telefono} y contraseña: ${password}`;
+      return {
+        data: {
+          pasajero: created,
+          whatsapp_url: buildWhatsAppUrl(telefono, waMsg),
+        },
+        mutated: true,
+      };
+    }
+
+    case "adminCreateDriver": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "VALIDADOR"]);
+      const telefono = normalizeNicaraguaPhone(String(payload.telefono_ni || ""));
+      if (state.conductores.some((c) => c.telefono_ni === telefono)) {
+        throw new Error("Ya existe un conductor registrado con ese número de celular.");
+      }
+      const nombreCompleto = String(payload.nombre_completo || "").trim();
+      const password = String(payload.password || "").trim();
+      if (!nombreCompleto) throw new Error("El nombre completo es obligatorio.");
+      if (password.length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres.");
+      const ciudadId = String(payload.ciudad_id || "GRANADA").toUpperCase();
+      const city = state.config.ciudades.find((c) => c.ciudad_id === ciudadId);
+      const modalidad = (payload.modalidad as Driver["modalidad"]) || "MOTO";
+      const cedula = String(payload.cedula_numero || "").trim()
+        ? validateNicaraguaCedula(String(payload.cedula_numero))
+        : "";
+      const veh = (payload.vehiculo || {}) as Partial<Vehicle>;
+      const placa = String(veh.placa || "").trim()
+        ? validateNicaraguaPlate(String(veh.placa))
+        : "GR 00001";
+      const aprobarInmediato = payload.aprobar_inmediato !== false;
+
+      const conductorId = genId("CON");
+      const vehiculoId = genId("VEH");
+      const limit48h = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+
+      const conductor: Driver = {
+        conductor_id: conductorId,
+        telefono_ni: telefono,
+        nombre_completo: nombreCompleto,
+        fecha_nacimiento: String(payload.fecha_nacimiento || "1995-01-01"),
+        correo: String(payload.correo || "").trim(),
+        ciudad_id: ciudadId,
+        modalidad,
+        app_navegacion_preferida: "WAZE",
+        foto_perfil_url: "",
+        cedula_numero: cedula,
+        cedula_frente_url: "",
+        cedula_reverso_url: "",
+        selfie_cedula_url: "",
+        record_policia_url: "",
+        record_vencimiento: String(payload.record_vencimiento || "2027-12-31"),
+        licencia_numero: String(payload.licencia_numero || "").toUpperCase(),
+        licencia_categoria: String(
+          payload.licencia_categoria || (modalidad === "MOTO" ? "Cat. 1 y 2 (Moto)" : "Cat. 3 (Auto)")
+        ),
+        licencia_vencimiento: String(payload.licencia_vencimiento || "2028-12-31"),
+        licencia_frente_url: "",
+        licencia_reverso_url: "",
+        estado_verificacion: aprobarInmediato ? "APROBADO" : "EN_REVISION",
+        fecha_envio_solicitud: now,
+        fecha_limite_48h: limit48h,
+        documentos_rechazados: [],
+        motivo_decision: aprobarInmediato ? "Alta manual aprobada por Admin" : "",
+        revisado_por: aprobarInmediato ? admin.email : "",
+        fecha_decision: aprobarInmediato ? now : "",
+        online: false,
+        lat_actual: city?.lat_centro || 11.9344,
+        lng_actual: city?.lng_centro || -85.956,
+        ultima_actualizacion_gps: now,
+        es_conductor_fundador: aprobarInmediato,
+        exento_comision_hasta: "",
+        saldo_billetera_nio: 0,
+        calificacion_promedio: 5.0,
+        total_viajes: 0,
+      };
+
+      const vehiculo: Vehicle = {
+        vehiculo_id: vehiculoId,
+        conductor_id: conductorId,
+        tipo: veh.tipo || (modalidad === "MOTO" ? "MOTO" : "SEDAN"),
+        marca: String(veh.marca || "Honda"),
+        modelo: String(veh.modelo || (modalidad === "MOTO" ? "CB125" : "Sedán")),
+        anio: Number(veh.anio || 2022),
+        color: String(veh.color || "Negro"),
+        placa,
+        capacidad: Number(veh.capacidad || (modalidad === "MOTO" ? 1 : 4)),
+        aire_acondicionado: Boolean(veh.aire_acondicionado),
+        casco_extra: Boolean(veh.casco_extra ?? modalidad === "MOTO"),
+        circulacion_url: "",
+        soa_url: "",
+        soa_vencimiento: String(veh.soa_vencimiento || "2027-12-31"),
+        inspeccion_mecanica_url: "",
+        foto_frontal_url: "",
+        foto_trasera_url: "",
+        foto_lateral_url: "",
+        foto_interior_o_casco_url: "",
+        activo: true,
+      };
+
+      state.conductores.unshift(conductor);
+      state.vehiculos.unshift(vehiculo);
+      setUserPassword(state, "CONDUCTOR", conductorId, password);
+      pushAuditLog(state, admin, "ALTA_MANUAL_CONDUCTOR", "Conductores", conductorId, {
+        nombre: nombreCompleto,
+        telefono,
+        placa,
+        aprobado: aprobarInmediato,
+      });
+      const waMsg = `Hola ${nombreCompleto}, tu cuenta de Conductor en Vekto Drive fue registrada (${conductor.estado_verificacion}). Ingresa en https://vekto-drive-app.vercel.app (pestaña Conductor) con tu celular ${telefono} y contraseña: ${password}`;
+      return {
+        data: {
+          conductor,
+          vehiculo,
+          whatsapp_url: buildWhatsAppUrl(telefono, waMsg),
+        },
+        mutated: true,
+      };
+    }
+
+    case "adminResetUserPassword": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "SOPORTE", "VALIDADOR"]);
+      const rol = String(payload.rol || "PASAJERO").toUpperCase() as "PASAJERO" | "CONDUCTOR";
+      const usuarioId = String(payload.usuario_id || "");
+      const newPassword = String(payload.nueva_password || "").trim();
+      if (newPassword.length < 4) {
+        throw new Error("La nueva contraseña debe tener al menos 4 caracteres.");
+      }
+      let telefono = "";
+      let nombre = "";
+      if (rol === "PASAJERO") {
+        const pax = state.pasajeros.find((p) => p.pasajero_id === usuarioId);
+        if (!pax) throw new Error("Pasajero no encontrado.");
+        telefono = pax.telefono_ni;
+        nombre = pax.nombre;
+      } else {
+        const drv = state.conductores.find((d) => d.conductor_id === usuarioId);
+        if (!drv) throw new Error("Conductor no encontrado.");
+        telefono = drv.telefono_ni;
+        nombre = drv.nombre_completo;
+      }
+      setUserPassword(state, rol, usuarioId, newPassword);
+      pushAuditLog(state, admin, "RESTABLECER_CONTRASENA", rol, usuarioId, {
+        telefono,
+      });
+      const waMsg = `Hola ${nombre}, tu contraseña de Vekto Drive (${rol === "PASAJERO" ? "Pasajero" : "Conductor"}) fue restablecida. Tu nueva contraseña temporal es: ${newPassword}`;
+      return {
+        data: {
+          ok: true,
+          rol,
+          usuario_id: usuarioId,
+          whatsapp_url: buildWhatsAppUrl(telefono, waMsg),
+        },
+        mutated: true,
       };
     }
 
