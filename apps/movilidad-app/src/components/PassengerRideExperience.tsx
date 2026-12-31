@@ -55,6 +55,7 @@ import { TripChatDrawer } from "./TripChatDrawer";
 import { SafetySosModal } from "./SafetySosModal";
 import { RatingModal } from "./RatingModal";
 import { CancelRideModal } from "./CancelRideModal";
+import { useAppPreferences } from "@/lib/preferences";
 
 const InteractiveMap = dynamic(() => import("./InteractiveMap"), { ssr: false });
 
@@ -136,6 +137,7 @@ export function PassengerRideExperience({
   onSessionKicked,
 }: PassengerRideExperienceProps) {
   const repo = getVektoRepository();
+  const { prefs, playSound, t } = useAppPreferences();
   const g = config.global;
   const routeCyan = g.color_ruta || "#0EA5E9";
   const presets = useMemo(() => getCityPresets(city), [city]);
@@ -205,6 +207,10 @@ export function PassengerRideExperience({
   const [nowTick, setNowTick] = useState(() => Date.now());
   const inFlightRef = useRef(false);
   const lastVersionRef = useRef(0);
+  const prevOfferIdsRef = useRef<Set<string> | null>(null);
+  const prevUnreadChatRef = useRef(0);
+  const prevUnreadNotifRef = useRef(0);
+  const prevRideStatusRef = useRef<string | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 1000);
@@ -526,7 +532,38 @@ export function PassengerRideExperience({
         if (bundle.pasajero) onPassengerUpdated?.(bundle.pasajero);
         if (bundle.ride_history) setHistory(bundle.ride_history);
         if (bundle.notifications) setNotifications(bundle.notifications);
-        setUnreadTripChat(bundle.unread_trip_chat || 0);
+
+        // Disparar sonidos únicos en vivo para Pasajero (ofertas, llegada, fin, mensajes, avisos)
+        const nextOffers = bundle.ofertas || [];
+        if (prevOfferIdsRef.current !== null && bundle.ride?.estado === "BUSCANDO") {
+          const hasNewOffer = nextOffers.some((o) => !prevOfferIdsRef.current!.has(o.oferta_id));
+          if (hasNewOffer) playSound("NEW_OFFER");
+        }
+        prevOfferIdsRef.current = new Set(nextOffers.map((o) => o.oferta_id));
+
+        const nextChatUnread = bundle.unread_trip_chat || 0;
+        if (nextChatUnread > prevUnreadChatRef.current) {
+          playSound("MESSAGE");
+        }
+        prevUnreadChatRef.current = nextChatUnread;
+        setUnreadTripChat(nextChatUnread);
+
+        const nextNotifUnread = (bundle.notifications || []).filter(
+          (n) => !n.leido_por.includes(passenger.pasajero_id)
+        ).length;
+        if (nextNotifUnread > prevUnreadNotifRef.current) {
+          playSound("NOTIFICATION");
+        }
+        prevUnreadNotifRef.current = nextNotifUnread;
+
+        const nextRideStatus = bundle.ride?.estado || null;
+        if (nextRideStatus && nextRideStatus !== prevRideStatusRef.current) {
+          if (nextRideStatus === "ASIGNADO") playSound("RIDE_ACCEPTED");
+          else if (nextRideStatus === "CONDUCTOR_LLEGO") playSound("DRIVER_ARRIVED");
+          else if (nextRideStatus === "COMPLETADO") playSound("RIDE_COMPLETED");
+          else if (nextRideStatus === "CANCELADO") playSound("CANCEL_OR_ALERT");
+        }
+        prevRideStatusRef.current = nextRideStatus;
 
         if (bundle.ride && !["COMPLETADO", "CANCELADO"].includes(bundle.ride.estado)) {
           setActiveRideId(bundle.ride.viaje_id);
@@ -1366,11 +1403,14 @@ export function PassengerRideExperience({
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold tabular-nums">
-                  Estimado: {routeKm.toFixed(1)} km • ~{routeMin} min · Sugerido {formatCordobas(selectedFare.tarifa_sugerida_nio)}
+                  {t("Estimado", "Estimate")}: {routeKm.toFixed(1)} km • ~{routeMin} min ·{" "}
+                  {t("Sugerido", "Suggested")} {formatCordobas(selectedFare.tarifa_sugerida_nio)}
                 </span>
-                <span className="text-[11px] tabular-nums" style={{ color: textSecondary }}>
-                  Ref: {formatUsdRef(offerNio, g.tasa_cambio_usd_nio)}
-                </span>
+                {prefs.showUsdReference && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-[#D97706] text-[11px] font-extrabold tabular-nums">
+                    ≈ {formatUsdRef(offerNio, g.tasa_cambio_usd_nio)}
+                  </span>
+                )}
               </div>
 
               {city.modo_operacion === "SUBASTA_INDRIVE" ? (
@@ -1392,7 +1432,7 @@ export function PassengerRideExperience({
                       className="text-[10px] uppercase font-bold"
                       style={{ color: textSecondary }}
                     >
-                      Tu Oferta
+                      {t("Tu Oferta", "Your Offer")}
                     </div>
                     <div
                       className="text-2xl font-display font-extrabold tabular-nums"

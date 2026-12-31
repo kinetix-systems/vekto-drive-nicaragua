@@ -16,9 +16,12 @@ import {
   Shield,
   Menu,
   X,
+  Settings,
 } from "lucide-react";
-import type { AppConfigBundle, Driver, Passenger, Vehicle } from "@vekto/shared";
+import type { AppConfigBundle, Driver, NavAppPreference, Passenger, Vehicle } from "@vekto/shared";
 import { getVektoRepository, subscribeSandboxSync } from "@vekto/shared";
+import { useAppPreferences } from "@/lib/preferences";
+import { SettingsModal } from "./SettingsModal";
 import { AuthScreen } from "./AuthScreen";
 import { DriverOnboardingWizard } from "./DriverOnboardingWizard";
 import { DriverSlaStatusScreen } from "./DriverSlaStatusScreen";
@@ -35,11 +38,12 @@ const USER_SESSION_KEY = "VEKTO_LIVE_USER_SESSION_V1";
 export function MovilidadShell() {
   const repo = getVektoRepository();
   const device = useDeviceProfile();
+  const { prefs, skinPalette, updatePrefs, t } = useAppPreferences();
   const [config, setConfig] = useState<AppConfigBundle | null>(null);
   const [mode, setMode] = useState<"PASAJERO" | "CONDUCTOR">("PASAJERO");
   const [selectedCityId, setSelectedCityId] = useState<string>("GRANADA");
-  const [themeOverride, setThemeOverride] = useState<"LIGHT" | "DARK" | null>(null);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   const [passenger, setPassenger] = useState<Passenger | null>(null);
   const [driver, setDriver] = useState<Driver | null>(null);
@@ -166,7 +170,8 @@ export function MovilidadShell() {
   }
 
   const g = config.global;
-  const activeTheme = themeOverride || g.tema_default || "LIGHT";
+  const activeTheme =
+    prefs.themeMode === "AUTO" ? g.tema_default || "LIGHT" : prefs.themeMode;
   const isLight = activeTheme === "LIGHT";
   const activeCities = config.ciudades.filter((c) => c.activa);
   const cityPool = activeCities.length > 0 ? activeCities : config.ciudades;
@@ -293,14 +298,17 @@ export function MovilidadShell() {
     <div
       className="min-h-[100dvh] flex flex-col relative"
       style={{
-        backgroundColor: isLight ? "#F8FAFC" : "#0B1120",
+        backgroundColor: isLight ? skinPalette.lightBg : skinPalette.darkBg,
         color: isLight ? "#0F172A" : "#F8FAFC",
       }}
     >
       <InstallPwaBanner />
 
-      {/* Header Flotante Glass Elegante (Obsidiana Translúcida — Sin Superposiciones en Móvil) */}
-      <header className="sticky top-0 z-30 safe-top bg-[#0B1120]/95 backdrop-blur-xl border-b border-white/[0.08] text-white">
+      {/* Header Flotante Glass Elegante (Sin Superposiciones en Móvil) */}
+      <header
+        className="sticky top-0 z-30 safe-top backdrop-blur-xl border-b border-white/[0.08] text-white"
+        style={{ backgroundColor: `${skinPalette.headerBg}F2` }}
+      >
         <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
           {/* Izquierda: Logo + Marca + Ciudad Activa (strictly bounded) */}
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
@@ -347,19 +355,37 @@ export function MovilidadShell() {
                   setMode("PASAJERO");
                 }
               }}
-              className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 rounded-full bg-[#B4F000] hover:bg-[#c3ff1a] text-[#0B1120] text-xs font-display font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0"
+              style={{
+                backgroundColor: skinPalette.accent,
+                color: skinPalette.accentText,
+              }}
+              className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 rounded-full hover:opacity-95 text-xs font-display font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0"
             >
               {mode === "PASAJERO" ? (
                 <>
                   <Bike className="h-4 w-4 shrink-0" />
-                  <span>Conductor</span>
+                  <span>{t("Conductor", "Driver")}</span>
                 </>
               ) : (
                 <>
                   <User className="h-4 w-4 shrink-0" />
-                  <span>Pasajero</span>
+                  <span>{t("Pasajero", "Passenger")}</span>
                 </>
               )}
+            </button>
+
+            {/* Botón Ajustes visible siempre (Móvil + Desktop) */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowMobileMenu(false);
+                setShowSettingsModal(true);
+              }}
+              className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-white flex items-center justify-center cursor-pointer transition shrink-0"
+              title={t("Configuraciones y Ajustes", "Settings & Preferences")}
+              aria-label={t("Ajustes", "Settings")}
+            >
+              <Settings className="h-4 w-4" style={{ color: skinPalette.accent }} />
             </button>
 
             {/* Controles Desktop / Tablet */}
@@ -376,9 +402,9 @@ export function MovilidadShell() {
 
               <button
                 type="button"
-                onClick={() => setThemeOverride(isLight ? "DARK" : "LIGHT")}
+                onClick={() => updatePrefs({ themeMode: isLight ? "DARK" : "LIGHT" })}
                 className="h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#B4F000] flex items-center justify-center cursor-pointer transition"
-                title={isLight ? "Modo Nocturno" : "Modo Claro Solar"}
+                title={isLight ? t("Modo Nocturno", "Dark Mode") : t("Modo Claro Solar", "Light Mode")}
               >
                 {isLight ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
@@ -432,10 +458,24 @@ export function MovilidadShell() {
             <button
               type="button"
               onClick={() => {
-                setThemeOverride(isLight ? "DARK" : "LIGHT");
+                setShowSettingsModal(true);
                 setShowMobileMenu(false);
               }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/[0.05] text-white text-xs font-bold flex items-center justify-between"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/[0.08] text-white text-xs font-bold flex items-center justify-between cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <Settings className="h-4 w-4 text-[#B4F000]" />
+                {t("Configuraciones, Sonidos e Idioma", "Settings, Sounds & Language")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                updatePrefs({ themeMode: isLight ? "DARK" : "LIGHT" });
+                setShowMobileMenu(false);
+              }}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-white/[0.05] text-white text-xs font-bold flex items-center justify-between cursor-pointer"
             >
               <span className="flex items-center gap-2.5">
                 {isLight ? (
@@ -443,7 +483,9 @@ export function MovilidadShell() {
                 ) : (
                   <Sun className="h-4 w-4 text-[#B4F000]" />
                 )}
-                {isLight ? "Activar Modo Nocturno" : "Activar Modo Claro Solar"}
+                {isLight
+                  ? t("Activar Modo Nocturno", "Switch to Dark Mode")
+                  : t("Activar Modo Claro Solar", "Switch to Light Mode")}
               </span>
             </button>
 
@@ -524,6 +566,7 @@ export function MovilidadShell() {
             onDriverUpdated={(next) => setDriver(next)}
             onSessionKicked={(reason) => handleLogout(reason)}
             onLogout={() => handleLogout("")}
+            onOpenSettings={() => setShowSettingsModal(true)}
           />
         ) : null}
       </main>
@@ -542,8 +585,28 @@ export function MovilidadShell() {
           className="fixed right-4 z-40 h-11 px-4 rounded-full bg-[#059669] hover:bg-emerald-600 text-white font-display font-extrabold text-xs leading-none shadow-[0_10px_28px_rgba(5,150,105,0.4)] inline-flex items-center justify-center gap-2 cursor-pointer transition"
         >
           <MessageCircleHeart className="h-4 w-4 shrink-0" />
-          <span>Soporte</span>
+          <span>{t("Soporte", "Support")}</span>
         </button>
+      )}
+
+      {showSettingsModal && (
+        <SettingsModal
+          isLight={isLight}
+          isDriverMode={mode === "CONDUCTOR"}
+          onSyncDriverNav={
+            driver
+              ? async (pref: NavAppPreference) => {
+                  try {
+                    const updated = await repo.updateDriverNavPreference(driver.conductor_id, pref);
+                    setDriver(updated);
+                  } catch {
+                    // non-fatal
+                  }
+                }
+              : undefined
+          }
+          onClose={() => setShowSettingsModal(false)}
+        />
       )}
 
       {showProfileModal && passenger && (

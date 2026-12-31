@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { AppPreferencesProvider } from "@/lib/preferences";
 
 export const metadata: Metadata = {
   title: "Vekto Drive — Tu ruta exacta, al precio justo",
@@ -45,7 +46,7 @@ export default function RootLayout({
         />
       </head>
       <body className="font-sans antialiased bg-[#F8FAFC] text-[#0F172A] selection:bg-[#B4F000] selection:text-[#0B1120]">
-        {children}
+        <AppPreferencesProvider>{children}</AppPreferencesProvider>
       </body>
     </html>
   );

@@ -28,7 +28,9 @@ import {
   FileCheck2,
   LogOut,
   Car,
+  Settings,
 } from "lucide-react";
+import { useAppPreferences } from "@/lib/preferences";
 import type {
   AppConfigBundle,
   AppNotification,
@@ -68,6 +70,7 @@ interface DriverRadarExperienceProps {
   onDriverUpdated: (next: Driver) => void;
   onSessionKicked: (reason: string) => void;
   onLogout: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function DriverRadarExperience({
@@ -80,8 +83,10 @@ export function DriverRadarExperience({
   onDriverUpdated,
   onSessionKicked,
   onLogout,
+  onOpenSettings,
 }: DriverRadarExperienceProps) {
   const repo = getVektoRepository();
+  const { prefs, playSound, t } = useAppPreferences();
   const g = config.global;
 
   const [activeTab, setActiveTab] = useState<DriverTab>("MAPA");
@@ -166,9 +171,13 @@ export function DriverRadarExperience({
         nowTick > new Date(driver.record_policia_limite).getTime()
     );
 
-  // Control anti-intermitencia: 1 sola petición en vuelo + versión monótona
+  // Control anti-intermitencia: 1 sola petición en vuelo + versión monótona + detectores de sonido
   const inFlightRef = useRef(false);
   const lastVersionRef = useRef(0);
+  const prevRideIdsRef = useRef<Set<string> | null>(null);
+  const prevUnreadChatRef = useRef(0);
+  const prevUnreadNotifRef = useRef(0);
+  const prevActiveRideStatusRef = useRef<string | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 1000);
@@ -202,11 +211,66 @@ export function DriverRadarExperience({
         if (bundle.conductor) onDriverUpdated(bundle.conductor);
         if (bundle.wallet) setWallet(bundle.wallet);
         setPoliceLockedFromServer(Boolean(bundle.police_record_locked));
+
+        // Disparar sonidos únicos en vivo al detectar nuevos viajes, mensajes, avisos o cambios de estado
+        const incomingRides = bundle.available_rides || [];
+        if (prevRideIdsRef.current !== null && bundle.conductor?.online) {
+          const hasBrandNewRide = incomingRides.some(
+            (r) => !prevRideIdsRef.current!.has(r.viaje_id)
+          );
+          if (hasBrandNewRide) playSound("NEW_RIDE");
+        }
+        prevRideIdsRef.current = new Set(incomingRides.map((r) => r.viaje_id));
+
+        const nextUnreadChat = bundle.unread_trip_chat || 0;
+        if (nextUnreadChat > prevUnreadChatRef.current) {
+          playSound("MESSAGE");
+        }
+        prevUnreadChatRef.current = nextUnreadChat;
+
+        const nextNotifs = bundle.notifications || [];
+        const nextUnreadNotifs = nextNotifs.filter(
+          (n) => !n.leido_por.includes(driver.conductor_id)
+        ).length;
+        if (nextUnreadNotifs > prevUnreadNotifRef.current) {
+          playSound("NOTIFICATION");
+        }
+        prevUnreadNotifRef.current = nextUnreadNotifs;
+
+        const nextStatus = bundle.active_ride?.estado || null;
+        if (nextStatus && nextStatus !== prevActiveRideStatusRef.current) {
+          if (nextStatus === "ASIGNADO") {
+            playSound("RIDE_ACCEPTED");
+            if (prefs.autoOpenNav && bundle.active_ride) {
+              const nav = buildNavigationLinks(
+                bundle.active_ride.origen_lat,
+                bundle.active_ride.origen_lng
+              );
+              window.open(
+                prefs.navApp === "GOOGLE_MAPS" ? nav.googleMapsUrl : nav.wazeUrl,
+                "_blank",
+                "noopener,noreferrer"
+              );
+            }
+          } else if (nextStatus === "EN_CURSO") {
+            playSound("RIDE_ACCEPTED");
+          } else if (nextStatus === "COMPLETADO") {
+            playSound("RIDE_COMPLETED");
+          }
+        } else if (
+          !nextStatus &&
+          prevActiveRideStatusRef.current &&
+          prevActiveRideStatusRef.current !== "COMPLETADO"
+        ) {
+          playSound("CANCEL_OR_ALERT");
+        }
+        prevActiveRideStatusRef.current = nextStatus;
+
         if (bundle.available_rides) setAvailableRides(bundle.available_rides);
         if (bundle.pending_offers) setPendingOffers(bundle.pending_offers);
         setActiveRide(bundle.active_ride || null);
         setActivePassenger(bundle.active_ride_passenger || null);
-        setUnreadChat(bundle.unread_trip_chat || 0);
+        setUnreadChat(nextUnreadChat);
         if (bundle.ride_history) setRideHistory(bundle.ride_history);
         if (bundle.expenses) setExpenses(bundle.expenses);
         if (bundle.notifications) setNotifications(bundle.notifications);
@@ -330,9 +394,21 @@ export function DriverRadarExperience({
         pin_inicio: nextStatus === "EN_CURSO" ? pinInput : undefined,
       });
       if (nextStatus === "COMPLETADO") {
+        playSound("RIDE_COMPLETED");
         setCompletedRideToRate(updated);
         setActiveRide(null);
       } else {
+        if (nextStatus === "CONDUCTOR_LLEGO") playSound("DRIVER_ARRIVED");
+        if (nextStatus === "EN_CURSO") {
+          playSound("RIDE_ACCEPTED");
+          if (prefs.autoOpenNav && destNav) {
+            window.open(
+              prefs.navApp === "GOOGLE_MAPS" ? destNav.googleMapsUrl : destNav.wazeUrl,
+              "_blank",
+              "noopener,noreferrer"
+            );
+          }
+        }
         setActiveRide(updated);
       }
       refreshRadar(true);
@@ -603,7 +679,7 @@ export function DriverRadarExperience({
                   >
                     <Power className="h-7 w-7 mb-0.5" />
                     <span className="text-[11px] font-display font-black tracking-wider">
-                      CONECTAR
+                      {t("CONECTAR", "GO ONLINE")}
                     </span>
                   </button>
                 )}
@@ -1613,12 +1689,27 @@ export function DriverRadarExperience({
               </div>
             </div>
 
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                style={{ backgroundColor: subSurface, borderColor, color: textPrimary }}
+                className="w-full min-h-[46px] rounded-xl border font-display font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Settings className="h-4 w-4 text-[#059669]" />
+                {t(
+                  "Ajustes: Sonidos, Idioma (ES/EN), Tema y GPS",
+                  "Settings: Sounds, Language, Theme & GPS"
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onLogout}
               className="w-full min-h-[46px] rounded-xl bg-[#FEF2F2] border border-[#EF4444]/40 text-[#DC2626] font-display font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
             >
-              <LogOut className="h-4 w-4" /> Cerrar Sesión de Conductor
+              <LogOut className="h-4 w-4" /> {t("Cerrar Sesión de Conductor", "Log Out Driver")}
             </button>
           </div>
         </div>
@@ -1636,11 +1727,16 @@ export function DriverRadarExperience({
         <div className="max-w-2xl mx-auto grid grid-cols-5 h-16">
           {(
             [
-              { id: "MAPA", label: "Mapa", icon: MapIcon, badge: visibleFeed.length },
-              { id: "VIAJES", label: "Viajes", icon: History, badge: 0 },
-              { id: "BILLETERA", label: "Billetera", icon: Wallet, badge: 0 },
-              { id: "AVISOS", label: "Avisos", icon: Bell, badge: unreadNotifCount },
-              { id: "PERFIL", label: "Perfil", icon: UserCircle2, badge: driver.record_policia_pendiente ? 1 : 0 },
+              { id: "MAPA", label: t("Mapa", "Map"), icon: MapIcon, badge: visibleFeed.length },
+              { id: "VIAJES", label: t("Viajes", "Trips"), icon: History, badge: 0 },
+              { id: "BILLETERA", label: t("Billetera", "Wallet"), icon: Wallet, badge: 0 },
+              { id: "AVISOS", label: t("Avisos", "Alerts"), icon: Bell, badge: unreadNotifCount },
+              {
+                id: "PERFIL",
+                label: t("Perfil", "Profile"),
+                icon: UserCircle2,
+                badge: driver.record_policia_pendiente ? 1 : 0,
+              },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -1658,7 +1754,7 @@ export function DriverRadarExperience({
                 <div className="relative">
                   <Icon className="h-5 w-5" />
                   {item.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EF4444] text-white text-[9px] font-black flex items-center justify-center">
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EF4444] text-white text-[9px] font-black flex items-center justify-center shadow-sm animate-pulse">
                       {item.badge}
                     </span>
                   )}
