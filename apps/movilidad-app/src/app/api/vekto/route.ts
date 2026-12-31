@@ -8,8 +8,16 @@ import {
   stateToSheetsBackupBundle,
   VEKTO_GOOGLE_SHEET_ID,
   VEKTO_GOOGLE_SHEET_URL,
+  type Driver,
+  type Passenger,
   type SandboxDatabaseState,
+  type Vehicle,
 } from "@vekto/shared";
+import {
+  isTelegramConfigured,
+  notifyNewDriverTelegram,
+  notifyNewPassengerTelegram,
+} from "@/lib/telegram";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -98,6 +106,7 @@ async function writeCloudState(state: SandboxDatabaseState): Promise<void> {
 }
 
 const REALTIME_SHEETS_SYNC_ACTIONS = new Set([
+  "authPassenger",
   "registerPassenger",
   "updatePassengerProfile",
   "registerDriver",
@@ -191,6 +200,7 @@ export async function GET() {
       backup_sheet_id: process.env.GOOGLE_SHEETS_BACKUP_ID || VEKTO_GOOGLE_SHEET_ID,
       backup_sheet_url: VEKTO_GOOGLE_SHEET_URL,
       sheets_webhook_active: Boolean(process.env.GOOGLE_SHEETS_BACKUP_WEBHOOK_URL),
+      telegram_bot_active: isTelegramConfigured(),
       timezone: "America/Managua",
     },
     timestamp: new Date().toISOString(),
@@ -247,10 +257,32 @@ export async function POST(req: NextRequest) {
   // Serializar operaciones de escritura para consistencia estricta
   const task = writeQueue.then(async () => {
     const state = await readCloudState(false);
+    const prevPassengerCount = state.pasajeros.length;
     const { data, mutated } = executeVektoAction(state, action, payload, token);
 
     if (mutated) {
       await writeCloudState(state);
+    }
+
+    // Notificaciones inmediatas a Telegram cuando se registra un nuevo Pasajero o Conductor
+    if (isTelegramConfigured()) {
+      if (action === "authPassenger" && state.pasajeros.length > prevPassengerCount) {
+        const newPax = (data as { pasajero?: Passenger })?.pasajero;
+        if (newPax) {
+          after(async () => {
+            await notifyNewPassengerTelegram(newPax);
+          });
+        }
+      } else if (action === "registerDriver") {
+        const reg = data as { conductor?: Driver; vehiculo?: Vehicle };
+        const newDriver = reg?.conductor;
+        const newVehicle = reg?.vehiculo || null;
+        if (newDriver) {
+          after(async () => {
+            await notifyNewDriverTelegram(newDriver, newVehicle);
+          });
+        }
+      }
     }
 
     // Respaldo inmediato en 1 clic hacia Blob Snapshots + Google Sheets webhook
