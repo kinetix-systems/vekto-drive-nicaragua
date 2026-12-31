@@ -8,8 +8,10 @@ import {
   type SandboxDatabaseState,
 } from "@vekto/shared";
 import {
+  bindAdminChatId,
   buildDriverReviewMessage,
   getTelegramConfig,
+  resolveAdminChatId,
   sendTelegramPhotoFromDataUrl,
   telegramApi,
 } from "@/lib/telegram";
@@ -81,8 +83,8 @@ function getInternalAdminToken(state: SandboxDatabaseState): string {
   return String((res.data as { token?: string }).token || "");
 }
 
-function isAuthorizedAdminChat(incomingChatId: string): boolean {
-  const { chatId } = getTelegramConfig();
+async function isAuthorizedAdminChat(incomingChatId: string): Promise<boolean> {
+  const chatId = await resolveAdminChatId();
   if (!chatId) return false;
   return chatId
     .split(",")
@@ -92,11 +94,12 @@ function isAuthorizedAdminChat(incomingChatId: string): boolean {
 
 export async function GET() {
   const cfg = getTelegramConfig();
+  const resolvedChatId = await resolveAdminChatId();
   return NextResponse.json({
     ok: true,
-    telegram_configured: Boolean(cfg.token && cfg.chatId),
+    telegram_configured: Boolean(cfg.token && resolvedChatId),
     has_token: Boolean(cfg.token),
-    has_chat_id: Boolean(cfg.chatId),
+    has_chat_id: Boolean(resolvedChatId),
   });
 }
 
@@ -139,7 +142,7 @@ export async function POST(req: NextRequest) {
     const messageId = cb.message?.message_id;
     const data = String(cb.data || "");
 
-    if (!isAuthorizedAdminChat(chatId)) {
+    if (!(await isAuthorizedAdminChat(chatId))) {
       await telegramApi("answerCallbackQuery", {
         callback_query_id: cb.id,
         text: "⛔ Solo el administrador autorizado de Vekto Drive puede ejecutar esta acción.",
@@ -312,16 +315,24 @@ export async function POST(req: NextRequest) {
     const cmd = update.message.text.trim().toLowerCase();
 
     if (cmd.startsWith("/start") || cmd.startsWith("/id")) {
-      const authorized = isAuthorizedAdminChat(chatId);
+      let existingAdmin = await resolveAdminChatId();
+      let justBound = false;
+      if (!existingAdmin) {
+        await bindAdminChatId(chatId);
+        existingAdmin = chatId;
+        justBound = true;
+      }
+      const authorized = await isAuthorizedAdminChat(chatId);
       await telegramApi("sendMessage", {
         chat_id: chatId,
         text: [
-          `⚡ <b>VEKTO DRIVE NICARAGUA — CENTRO DE ALERTAS</b>`,
+          `⚡ <b>VEKTO DRIVE NICARAGUA — CENTRO DE ALERTAS ACTIVO</b>`,
           ``,
-          `🆔 Tu Chat ID: <code>${chatId}</code>`,
-          authorized
+          justBound
+            ? `🎉 <b>¡Bot vinculado automáticamente a tu cuenta de Administrador!</b>`
+            : authorized
             ? `✅ <b>Administrador autorizado</b>. Recibirás alertas en vivo de cada nuevo Pasajero y Conductor.`
-            : `ℹ️ Comparte este Chat ID al administrador si deseas activar alertas aquí.`,
+            : `ℹ️ Este bot ya está vinculado a otro administrador. Tu Chat ID: <code>${chatId}</code>`,
           ``,
           `<b>Comandos rápidos:</b>`,
           `• /pendientes — Revisar, aprobar o rechazar conductores (SLA 48h)`,
@@ -329,10 +340,28 @@ export async function POST(req: NextRequest) {
         ].join("\n"),
         parse_mode: "HTML",
       });
+
+      // Si acaba de vincularse, mostrar de inmediato cualquier conductor pendiente de aprobación
+      if (justBound) {
+        const state = await readLiveState();
+        const pending = state.conductores.filter((c) =>
+          ["EN_REVISION", "CORRECCION_REQUERIDA"].includes(c.estado_verificacion)
+        );
+        for (const drv of pending.slice(0, 3)) {
+          const veh = state.vehiculos.find((v) => v.conductor_id === drv.conductor_id) || null;
+          const { text, reply_markup } = buildDriverReviewMessage(drv, veh);
+          await telegramApi("sendMessage", {
+            chat_id: chatId,
+            text,
+            parse_mode: "HTML",
+            reply_markup,
+          });
+        }
+      }
       return NextResponse.json({ ok: true });
     }
 
-    if (!isAuthorizedAdminChat(chatId)) {
+    if (!(await isAuthorizedAdminChat(chatId))) {
       return NextResponse.json({ ok: true });
     }
 

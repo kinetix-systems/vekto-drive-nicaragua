@@ -3,14 +3,18 @@
 // Envía alertas en tiempo real al bot del Admin y permite revisar/aprobar/rechazar
 // ============================================================================
 
+import { get, put } from "@vercel/blob";
 import type { Driver, Passenger, Vehicle } from "@vekto/shared";
 
 const ADMIN_PANEL_URL = "https://vekto-drive-app.vercel.app/admin";
 const GOOGLE_SHEET_URL =
   "https://docs.google.com/spreadsheets/d/1A0LlHMWMaSnepJ7o4Zbobt5uSA_IfhrQlpYUdyMm9ms/edit";
+const TELEGRAM_BINDING_BLOB = "vekto-telegram-admin-chat.json";
+
+let cachedBoundChatId: string | null = null;
 
 export function isTelegramConfigured(): boolean {
-  return Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_ADMIN_CHAT_ID);
+  return Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim());
 }
 
 export function getTelegramConfig() {
@@ -18,6 +22,48 @@ export function getTelegramConfig() {
     token: (process.env.TELEGRAM_BOT_TOKEN || "").trim(),
     chatId: (process.env.TELEGRAM_ADMIN_CHAT_ID || "").trim(),
   };
+}
+
+/**
+ * Obtiene el Chat ID del administrador desde variable de entorno o desde Private Vercel Blob
+ * (vinculado automáticamente la primera vez que el dueño pulsa /start en @VektoDrive_bot).
+ */
+export async function resolveAdminChatId(): Promise<string> {
+  const envId = (process.env.TELEGRAM_ADMIN_CHAT_ID || "").trim();
+  if (envId) return envId;
+  if (cachedBoundChatId) return cachedBoundChatId;
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    try {
+      const res = await get(TELEGRAM_BINDING_BLOB, { access: "private" });
+      if (res && res.statusCode === 200 && res.stream) {
+        const parsed = JSON.parse(await new Response(res.stream).text()) as { chat_id?: string };
+        if (parsed.chat_id) {
+          cachedBoundChatId = String(parsed.chat_id).trim();
+          return cachedBoundChatId;
+        }
+      }
+    } catch {
+      // aún no vinculado
+    }
+  }
+  return "";
+}
+
+export async function bindAdminChatId(chatId: string): Promise<void> {
+  const clean = String(chatId).trim();
+  cachedBoundChatId = clean;
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    await put(
+      TELEGRAM_BINDING_BLOB,
+      JSON.stringify({ chat_id: clean, bound_at: new Date().toISOString() }),
+      {
+        access: "private",
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        contentType: "application/json",
+      }
+    );
+  }
 }
 
 function escapeHtml(text: unknown): string {
@@ -89,7 +135,8 @@ export async function sendTelegramPhotoFromDataUrl(
  * Notificación inmediata cuando se registra un nuevo PASAJERO.
  */
 export async function notifyNewPassengerTelegram(passenger: Passenger): Promise<boolean> {
-  const { token, chatId } = getTelegramConfig();
+  const { token } = getTelegramConfig();
+  const chatId = await resolveAdminChatId();
   if (!token || !chatId) return false;
 
   const fechaNi = new Date(passenger.fecha_registro || Date.now()).toLocaleString("es-NI", {
@@ -175,7 +222,8 @@ export async function notifyNewDriverTelegram(
   driver: Driver,
   vehicle: Vehicle | null
 ): Promise<boolean> {
-  const { token, chatId } = getTelegramConfig();
+  const { token } = getTelegramConfig();
+  const chatId = await resolveAdminChatId();
   if (!token || !chatId) return false;
   const { text, reply_markup } = buildDriverReviewMessage(driver, vehicle);
   const res = await telegramApi("sendMessage", {
