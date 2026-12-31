@@ -335,6 +335,34 @@ export interface VektoRepository {
     },
     adminToken: string
   ): Promise<{ ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; whatsapp_url: string }>;
+  adminUpdatePassenger(
+    payload: Partial<Passenger> & { pasajero_id: string },
+    adminToken: string
+  ): Promise<Passenger>;
+  adminUpdateDriverAndVehicle(
+    payload: Partial<Driver> & { conductor_id: string; vehiculo?: Partial<Vehicle> },
+    adminToken: string
+  ): Promise<{ conductor: Driver; vehiculo: Vehicle | null }>;
+  adminToggleBlockUser(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; bloquear: boolean },
+    adminToken: string
+  ): Promise<Passenger | Driver>;
+  adminDeleteUser(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string },
+    adminToken: string
+  ): Promise<{ ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string }>;
+  adminUpdateWalletMovement(
+    payload: Partial<WalletMovement> & { movimiento_id: string },
+    adminToken: string
+  ): Promise<WalletMovement>;
+  adminDeleteWalletMovement(
+    movimientoId: string,
+    adminToken: string
+  ): Promise<{ ok: boolean; movimiento_id: string }>;
+  adminDeleteCoupon(
+    cuponId: string,
+    adminToken: string
+  ): Promise<{ ok: boolean; cupon_id: string }>;
   resetSandboxData?(): void;
 }
 
@@ -1889,6 +1917,72 @@ class SandboxRepository implements VektoRepository {
     this.writeState(state);
     return res.data as { ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; whatsapp_url: string };
   }
+
+  async adminUpdatePassenger(payload: Partial<Passenger> & { pasajero_id: string }, adminToken: string) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminUpdatePassenger", payload, adminToken);
+    this.writeState(state);
+    return res.data as Passenger;
+  }
+
+  async adminUpdateDriverAndVehicle(
+    payload: Partial<Driver> & { conductor_id: string; vehiculo?: Partial<Vehicle> },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminUpdateDriverAndVehicle", payload, adminToken);
+    this.writeState(state);
+    return res.data as { conductor: Driver; vehiculo: Vehicle | null };
+  }
+
+  async adminToggleBlockUser(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; bloquear: boolean },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminToggleBlockUser", payload, adminToken);
+    this.writeState(state);
+    return res.data as Passenger | Driver;
+  }
+
+  async adminDeleteUser(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminDeleteUser", payload, adminToken);
+    this.writeState(state);
+    return res.data as { ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string };
+  }
+
+  async adminUpdateWalletMovement(
+    payload: Partial<WalletMovement> & { movimiento_id: string },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminUpdateWalletMovement", payload, adminToken);
+    this.writeState(state);
+    return res.data as WalletMovement;
+  }
+
+  async adminDeleteWalletMovement(movimientoId: string, adminToken: string) {
+    const state = this.readState();
+    const res = executeVektoAction(
+      state,
+      "adminDeleteWalletMovement",
+      { movimiento_id: movimientoId },
+      adminToken
+    );
+    this.writeState(state);
+    return res.data as { ok: boolean; movimiento_id: string };
+  }
+
+  async adminDeleteCoupon(cuponId: string, adminToken: string) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminDeleteCoupon", { cupon_id: cuponId }, adminToken);
+    this.writeState(state);
+    return res.data as { ok: boolean; cupon_id: string };
+  }
 }
 
 // ============================================================================
@@ -2268,6 +2362,55 @@ class GasApiRepository implements VektoRepository {
     return this.post<{ ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; whatsapp_url: string }>(
       "adminResetUserPassword",
       payload,
+      adminToken
+    );
+  }
+  adminUpdatePassenger(payload: Partial<Passenger> & { pasajero_id: string }, adminToken: string) {
+    return this.post<Passenger>("adminUpdatePassenger", payload, adminToken);
+  }
+  adminUpdateDriverAndVehicle(
+    payload: Partial<Driver> & { conductor_id: string; vehiculo?: Partial<Vehicle> },
+    adminToken: string
+  ) {
+    return this.post<{ conductor: Driver; vehiculo: Vehicle | null }>(
+      "adminUpdateDriverAndVehicle",
+      payload,
+      adminToken
+    );
+  }
+  adminToggleBlockUser(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string; bloquear: boolean },
+    adminToken: string
+  ) {
+    return this.post<Passenger | Driver>("adminToggleBlockUser", payload, adminToken);
+  }
+  adminDeleteUser(
+    payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string },
+    adminToken: string
+  ) {
+    return this.post<{ ok: boolean; rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string }>(
+      "adminDeleteUser",
+      payload,
+      adminToken
+    );
+  }
+  adminUpdateWalletMovement(
+    payload: Partial<WalletMovement> & { movimiento_id: string },
+    adminToken: string
+  ) {
+    return this.post<WalletMovement>("adminUpdateWalletMovement", payload, adminToken);
+  }
+  adminDeleteWalletMovement(movimientoId: string, adminToken: string) {
+    return this.post<{ ok: boolean; movimiento_id: string }>(
+      "adminDeleteWalletMovement",
+      { movimiento_id: movimientoId },
+      adminToken
+    );
+  }
+  adminDeleteCoupon(cuponId: string, adminToken: string) {
+    return this.post<{ ok: boolean; cupon_id: string }>(
+      "adminDeleteCoupon",
+      { cupon_id: cuponId },
       adminToken
     );
   }

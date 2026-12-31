@@ -1776,6 +1776,247 @@ export function executeVektoAction(
       };
     }
 
+    case "adminUpdatePassenger": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "SOPORTE", "VALIDADOR"]);
+      const pasajeroId = String(payload.pasajero_id || "");
+      const idx = state.pasajeros.findIndex((p) => p.pasajero_id === pasajeroId);
+      if (idx === -1) throw new Error("Pasajero no encontrado.");
+      const prev = state.pasajeros[idx];
+      const nextPhone = payload.telefono_ni
+        ? normalizeNicaraguaPhone(String(payload.telefono_ni))
+        : prev.telefono_ni;
+      if (
+        nextPhone !== prev.telefono_ni &&
+        state.pasajeros.some((p) => p.pasajero_id !== pasajeroId && p.telefono_ni === nextPhone)
+      ) {
+        throw new Error("Ese número de celular ya pertenece a otro pasajero.");
+      }
+      const nextCedula = String(payload.cedula_numero ?? prev.cedula_numero).trim();
+      const updated: Passenger = {
+        ...prev,
+        nombre: String(payload.nombre ?? prev.nombre).trim() || prev.nombre,
+        apellido: String(payload.apellido ?? prev.apellido).trim() || prev.apellido,
+        telefono_ni: nextPhone,
+        correo: String(payload.correo ?? prev.correo).trim(),
+        cedula_numero: nextCedula ? validateNicaraguaCedula(nextCedula) : "",
+        cedula_verificada: Boolean(nextCedula),
+        estado: (payload.estado as Passenger["estado"]) || prev.estado,
+      };
+      state.pasajeros[idx] = updated;
+      pushAuditLog(state, admin, "EDITAR_PASAJERO", "Pasajeros", pasajeroId, {
+        nombre: `${updated.nombre} ${updated.apellido}`,
+        estado: updated.estado,
+      });
+      return { data: updated, mutated: true };
+    }
+
+    case "adminUpdateDriverAndVehicle": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "VALIDADOR", "FINANZAS"]);
+      const conductorId = String(payload.conductor_id || "");
+      const idx = state.conductores.findIndex((c) => c.conductor_id === conductorId);
+      if (idx === -1) throw new Error("Conductor no encontrado.");
+      const prev = state.conductores[idx];
+      const nextPhone = payload.telefono_ni
+        ? normalizeNicaraguaPhone(String(payload.telefono_ni))
+        : prev.telefono_ni;
+      if (
+        nextPhone !== prev.telefono_ni &&
+        state.conductores.some((c) => c.conductor_id !== conductorId && c.telefono_ni === nextPhone)
+      ) {
+        throw new Error("Ese número de celular ya pertenece a otro conductor.");
+      }
+      const nextCedula = String(payload.cedula_numero ?? prev.cedula_numero).trim();
+      const nextEstado = (payload.estado_verificacion as Driver["estado_verificacion"]) || prev.estado_verificacion;
+      const updatedDriver: Driver = {
+        ...prev,
+        nombre_completo: String(payload.nombre_completo ?? prev.nombre_completo).trim() || prev.nombre_completo,
+        telefono_ni: nextPhone,
+        correo: String(payload.correo ?? prev.correo).trim(),
+        ciudad_id: String(payload.ciudad_id ?? prev.ciudad_id).toUpperCase(),
+        modalidad: (payload.modalidad as Driver["modalidad"]) || prev.modalidad,
+        cedula_numero: nextCedula ? validateNicaraguaCedula(nextCedula) : "",
+        licencia_numero: String(payload.licencia_numero ?? prev.licencia_numero).trim().toUpperCase(),
+        licencia_categoria: String(payload.licencia_categoria ?? prev.licencia_categoria).trim(),
+        licencia_vencimiento: String(payload.licencia_vencimiento ?? prev.licencia_vencimiento).trim(),
+        record_vencimiento: String(payload.record_vencimiento ?? prev.record_vencimiento).trim(),
+        estado_verificacion: nextEstado,
+        online: nextEstado === "SUSPENDIDO" || nextEstado === "RECHAZADO" ? false : prev.online,
+        saldo_billetera_nio:
+          payload.saldo_billetera_nio !== undefined
+            ? Number(payload.saldo_billetera_nio)
+            : prev.saldo_billetera_nio,
+      };
+      state.conductores[idx] = updatedDriver;
+
+      let updatedVehicle: Vehicle | null = null;
+      const vehPayload = payload.vehiculo as Partial<Vehicle> | undefined;
+      if (vehPayload) {
+        const vIdx = state.vehiculos.findIndex((v) => v.conductor_id === conductorId);
+        if (vIdx >= 0) {
+          const prevV = state.vehiculos[vIdx];
+          const nextPlaca = String(vehPayload.placa ?? prevV.placa).trim();
+          updatedVehicle = {
+            ...prevV,
+            tipo: (vehPayload.tipo as Vehicle["tipo"]) || prevV.tipo,
+            marca: String(vehPayload.marca ?? prevV.marca).trim(),
+            modelo: String(vehPayload.modelo ?? prevV.modelo).trim(),
+            anio: vehPayload.anio !== undefined ? Number(vehPayload.anio) : prevV.anio,
+            color: String(vehPayload.color ?? prevV.color).trim(),
+            placa: nextPlaca ? validateNicaraguaPlate(nextPlaca) : prevV.placa,
+            capacidad: vehPayload.capacidad !== undefined ? Number(vehPayload.capacidad) : prevV.capacidad,
+            aire_acondicionado:
+              vehPayload.aire_acondicionado !== undefined
+                ? Boolean(vehPayload.aire_acondicionado)
+                : prevV.aire_acondicionado,
+            casco_extra:
+              vehPayload.casco_extra !== undefined ? Boolean(vehPayload.casco_extra) : prevV.casco_extra,
+            soa_vencimiento: String(vehPayload.soa_vencimiento ?? prevV.soa_vencimiento).trim(),
+          };
+          state.vehiculos[vIdx] = updatedVehicle;
+        }
+      }
+      pushAuditLog(state, admin, "EDITAR_CONDUCTOR_VEHICULO", "Conductores", conductorId, {
+        nombre: updatedDriver.nombre_completo,
+        placa: updatedVehicle?.placa || "",
+      });
+      return { data: { conductor: updatedDriver, vehiculo: updatedVehicle }, mutated: true };
+    }
+
+    case "adminToggleBlockUser": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "SOPORTE", "VALIDADOR"]);
+      const rol = String(payload.rol || "PASAJERO").toUpperCase() as "PASAJERO" | "CONDUCTOR";
+      const usuarioId = String(payload.usuario_id || "");
+      const bloquear = Boolean(payload.bloquear);
+      if (rol === "PASAJERO") {
+        const pax = state.pasajeros.find((p) => p.pasajero_id === usuarioId);
+        if (!pax) throw new Error("Pasajero no encontrado.");
+        pax.estado = bloquear ? "BLOQUEADO" : "ACTIVO";
+        pushAuditLog(state, admin, bloquear ? "BLOQUEAR_PASAJERO" : "DESBLOQUEAR_PASAJERO", "Pasajeros", usuarioId, {
+          estado: pax.estado,
+        });
+        return { data: pax, mutated: true };
+      } else {
+        const drv = state.conductores.find((d) => d.conductor_id === usuarioId);
+        if (!drv) throw new Error("Conductor no encontrado.");
+        drv.estado_verificacion = bloquear ? "SUSPENDIDO" : "APROBADO";
+        if (bloquear) drv.online = false;
+        drv.motivo_decision = bloquear ? "Bloqueado por administrador" : "Reactivado por administrador";
+        drv.revisado_por = admin.email;
+        drv.fecha_decision = now;
+        pushAuditLog(state, admin, bloquear ? "BLOQUEAR_CONDUCTOR" : "DESBLOQUEAR_CONDUCTOR", "Conductores", usuarioId, {
+          estado: drv.estado_verificacion,
+        });
+        return { data: drv, mutated: true };
+      }
+    }
+
+    case "adminDeleteUser": {
+      const admin = requireAdmin(token, ["SUPERADMIN"]);
+      const rol = String(payload.rol || "PASAJERO").toUpperCase() as "PASAJERO" | "CONDUCTOR";
+      const usuarioId = String(payload.usuario_id || "");
+      if (rol === "PASAJERO") {
+        const pax = state.pasajeros.find((p) => p.pasajero_id === usuarioId);
+        if (!pax) throw new Error("Pasajero no encontrado.");
+        state.pasajeros = state.pasajeros.filter((p) => p.pasajero_id !== usuarioId);
+        if (state.user_credentials) delete state.user_credentials[`PASAJERO:${usuarioId}`];
+        pushAuditLog(state, admin, "ELIMINAR_PASAJERO", "Pasajeros", usuarioId, {
+          nombre: `${pax.nombre} ${pax.apellido}`,
+          telefono: pax.telefono_ni,
+        });
+      } else {
+        const drv = state.conductores.find((d) => d.conductor_id === usuarioId);
+        if (!drv) throw new Error("Conductor no encontrado.");
+        state.conductores = state.conductores.filter((d) => d.conductor_id !== usuarioId);
+        state.vehiculos = state.vehiculos.filter((v) => v.conductor_id !== usuarioId);
+        if (state.user_credentials) delete state.user_credentials[`CONDUCTOR:${usuarioId}`];
+        pushAuditLog(state, admin, "ELIMINAR_CONDUCTOR", "Conductores", usuarioId, {
+          nombre: drv.nombre_completo,
+          telefono: drv.telefono_ni,
+        });
+      }
+      return { data: { ok: true, rol, usuario_id: usuarioId }, mutated: true };
+    }
+
+    case "adminUpdateWalletMovement": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "FINANZAS"]);
+      const movId = String(payload.movimiento_id || "");
+      const idx = state.billetera.findIndex((m) => m.movimiento_id === movId);
+      if (idx === -1) throw new Error("Movimiento financiero no encontrado.");
+      const prev = state.billetera[idx];
+      const nextTipo = (payload.tipo as WalletMovement["tipo"]) || prev.tipo;
+      const nextMonto = payload.monto_nio !== undefined ? Number(payload.monto_nio) : prev.monto_nio;
+      const nextEstado = (payload.estado as WalletMovement["estado"]) || prev.estado;
+
+      // Calcular impacto exacto en saldo del conductor para evitar descuadres
+      const signedEffect = (tipo: WalletMovement["tipo"], monto: number, estado: WalletMovement["estado"]) => {
+        if (estado !== "APROBADO") return 0;
+        const abs = Math.abs(monto);
+        return tipo === "DESCUENTO_COMISION" ? -abs : abs;
+      };
+      const oldDelta = signedEffect(prev.tipo, prev.monto_nio, prev.estado);
+      const newDelta = signedEffect(nextTipo, nextMonto, nextEstado);
+      const diff = newDelta - oldDelta;
+
+      const drv = state.conductores.find((d) => d.conductor_id === prev.conductor_id);
+      if (drv && diff !== 0) {
+        drv.saldo_billetera_nio = Number((drv.saldo_billetera_nio + diff).toFixed(2));
+      }
+
+      const updated: WalletMovement = {
+        ...prev,
+        tipo: nextTipo,
+        monto_nio: nextTipo === "DESCUENTO_COMISION" ? -Math.abs(nextMonto) : Math.abs(nextMonto),
+        banco: String(payload.banco ?? prev.banco).trim(),
+        referencia_bancaria: String(payload.referencia_bancaria ?? prev.referencia_bancaria).trim(),
+        estado: nextEstado,
+        admin_revisor: admin.email,
+      };
+      state.billetera[idx] = updated;
+      pushAuditLog(state, admin, "EDITAR_MOVIMIENTO_FINANCIERO", "Billetera_Movimientos", movId, {
+        anterior: { monto: prev.monto_nio, estado: prev.estado },
+        nuevo: { monto: updated.monto_nio, estado: updated.estado },
+        ajuste_saldo: diff,
+      });
+      return { data: updated, mutated: true };
+    }
+
+    case "adminDeleteWalletMovement": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "FINANZAS"]);
+      const movId = String(payload.movimiento_id || "");
+      const mov = state.billetera.find((m) => m.movimiento_id === movId);
+      if (!mov) throw new Error("Movimiento financiero no encontrado.");
+
+      // Si estaba APROBADO, revertir automáticamente su efecto en el saldo del conductor
+      if (mov.estado === "APROBADO") {
+        const drv = state.conductores.find((d) => d.conductor_id === mov.conductor_id);
+        if (drv) {
+          const abs = Math.abs(mov.monto_nio);
+          const revert = mov.tipo === "DESCUENTO_COMISION" ? abs : -abs;
+          drv.saldo_billetera_nio = Number((drv.saldo_billetera_nio + revert).toFixed(2));
+        }
+      }
+      state.billetera = state.billetera.filter((m) => m.movimiento_id !== movId);
+      pushAuditLog(state, admin, "ELIMINAR_MOVIMIENTO_FINANCIERO", "Billetera_Movimientos", movId, {
+        conductor_id: mov.conductor_id,
+        tipo: mov.tipo,
+        monto_nio: mov.monto_nio,
+        estado_previo: mov.estado,
+      });
+      return { data: { ok: true, movimiento_id: movId }, mutated: true };
+    }
+
+    case "adminDeleteCoupon": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "FINANZAS"]);
+      const cuponId = String(payload.cupon_id || "");
+      const found = state.cupones.find((c) => c.cupon_id === cuponId);
+      if (!found) throw new Error("Cupón no encontrado.");
+      state.cupones = state.cupones.filter((c) => c.cupon_id !== cuponId);
+      pushAuditLog(state, admin, "ELIMINAR_CUPON", "Cupones_Referidos", cuponId, {
+        codigo: found.codigo,
+      });
+      return { data: { ok: true, cupon_id: cuponId }, mutated: true };
+    }
+
     case "getCouponsAndLogs": {
       requireAdmin(token);
       return {

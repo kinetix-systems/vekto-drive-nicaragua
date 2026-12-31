@@ -620,6 +620,34 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
                   "Contraseña restablecida correctamente."
                 )
               }
+              onUpdatePassenger={(payload) =>
+                runAction(
+                  "upd-pax",
+                  () => repo.adminUpdatePassenger(payload, session.token),
+                  "Perfil de pasajero actualizado."
+                )
+              }
+              onUpdateDriverAndVehicle={(payload) =>
+                runAction(
+                  "upd-drv",
+                  () => repo.adminUpdateDriverAndVehicle(payload, session.token),
+                  "Perfil de conductor y vehículo actualizados."
+                )
+              }
+              onToggleBlockUser={(payload) =>
+                runAction(
+                  "blk-usr",
+                  () => repo.adminToggleBlockUser(payload, session.token),
+                  payload.bloquear ? "Usuario bloqueado correctamente." : "Usuario reactivado."
+                )
+              }
+              onDeleteUser={(payload) =>
+                runAction(
+                  "del-usr",
+                  () => repo.adminDeleteUser(payload, session.token),
+                  "Usuario eliminado permanentemente y registrado en auditoría."
+                )
+              }
             />
           )}
 
@@ -674,6 +702,27 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
                   `Cupón ${cupon.codigo} guardado correctamente.`
                 );
               }}
+              onUpdateMovement={(payload) =>
+                runAction(
+                  "upd-mov",
+                  () => repo.adminUpdateWalletMovement(payload, session.token),
+                  "Movimiento actualizado y saldo recalculado."
+                )
+              }
+              onDeleteMovement={(movId) =>
+                runAction(
+                  "del-mov",
+                  () => repo.adminDeleteWalletMovement(movId, session.token),
+                  "Movimiento eliminado y saldo revertido automáticamente."
+                )
+              }
+              onDeleteCoupon={(cuponId) =>
+                runAction(
+                  "del-cup",
+                  () => repo.adminDeleteCoupon(cuponId, session.token),
+                  "Cupón eliminado correctamente."
+                )
+              }
               onExportCsv={handleExportCsv}
               onBackupDrive={handleBackupDrive}
             />
