@@ -15,12 +15,14 @@ import type {
   AdminSession,
   ApiResponse,
   AppConfigBundle,
+  AppNotification,
   BankAccount,
   CityConfig,
   Coupon,
   DashboardSnapshot,
   DocRequirement,
   Driver,
+  DriverExpense,
   DriverQueueItem,
   GlobalConfig,
   NavAppPreference,
@@ -363,6 +365,101 @@ export interface VektoRepository {
     cuponId: string,
     adminToken: string
   ): Promise<{ ok: boolean; cupon_id: string }>;
+
+  // Sesión única + Bundles BFF ultrarrápidos (1 sola petición por ciclo)
+  logoutUserSession(payload: {
+    rol: "PASAJERO" | "CONDUCTOR";
+    usuario_id: string;
+    session_id?: string;
+  }): Promise<{ ok: boolean }>;
+  getPassengerLiveBundle(payload: {
+    pasajero_id: string;
+    session_id?: string;
+    active_ride_id?: string;
+  }): Promise<{
+    session_valid: boolean;
+    reason?: string;
+    state_version: number;
+    pasajero?: Passenger;
+    ride?: Ride | null;
+    ofertas?: RideOffer[];
+    conductor?: Driver | null;
+    vehiculo?: Vehicle | null;
+    unread_trip_chat?: number;
+    ride_history?: Ride[];
+    notifications?: AppNotification[];
+  }>;
+  getDriverLiveBundle(payload: {
+    conductor_id: string;
+    session_id?: string;
+  }): Promise<{
+    session_valid: boolean;
+    reason?: string;
+    state_version: number;
+    conductor?: Driver;
+    vehiculos?: Vehicle[];
+    wallet?: {
+      conductor_id: string;
+      saldo_billetera_nio: number;
+      modo_lanzamiento_gratis: boolean;
+      es_conductor_fundador: boolean;
+      exento_comision_hasta: string;
+      saldo_minimo_requerido_nio: number;
+      ganancias_totales_nio: number;
+      ahorro_comision_0_pct_nio: number;
+      cuentas_bancarias: BankAccount[];
+      movimientos: WalletMovement[];
+    };
+    available_rides?: Array<
+      Ride & {
+        distancia_al_pasajero_km: number;
+        pasajero: {
+          nombre: string;
+          calificacion_promedio: number;
+          total_viajes: number;
+          cedula_verificada: boolean;
+        } | null;
+      }
+    >;
+    pending_offers?: RideOffer[];
+    active_ride?: Ride | null;
+    active_ride_passenger?: {
+      pasajero_id: string;
+      nombre: string;
+      telefono_ni: string;
+      calificacion_promedio: number;
+      total_viajes: number;
+    } | null;
+    unread_trip_chat?: number;
+    ride_history?: Ride[];
+    expenses?: DriverExpense[];
+    notifications?: AppNotification[];
+  }>;
+  addDriverExpense(payload: {
+    conductor_id: string;
+    categoria: DriverExpense["categoria"];
+    descripcion: string;
+    monto_nio: number;
+  }): Promise<DriverExpense>;
+  deleteDriverExpense(gastoId: string, conductorId: string): Promise<{ ok: boolean }>;
+  uploadDriverPoliceRecord(payload: {
+    conductor_id: string;
+    record_policia_url: string;
+    record_emision?: string;
+    record_vencimiento?: string;
+  }): Promise<Driver>;
+  markNotificationsRead(usuarioId: string): Promise<{ ok: boolean }>;
+  adminGetNotifications(adminToken: string): Promise<AppNotification[]>;
+  adminSendNotification(
+    payload: {
+      destinatario_rol: AppNotification["destinatario_rol"];
+      destinatario_id?: string;
+      titulo: string;
+      mensaje: string;
+      tipo?: AppNotification["tipo"];
+    },
+    adminToken: string
+  ): Promise<AppNotification>;
   resetSandboxData?(): void;
 }
 
@@ -1983,6 +2080,96 @@ class SandboxRepository implements VektoRepository {
     this.writeState(state);
     return res.data as { ok: boolean; cupon_id: string };
   }
+
+  async logoutUserSession(payload: {
+    rol: "PASAJERO" | "CONDUCTOR";
+    usuario_id: string;
+    session_id?: string;
+  }) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "logoutUserSession", payload);
+    this.writeState(state);
+    return res.data as { ok: boolean };
+  }
+
+  async getPassengerLiveBundle(payload: {
+    pasajero_id: string;
+    session_id?: string;
+    active_ride_id?: string;
+  }) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "getPassengerLiveBundle", payload);
+    return res.data as Awaited<ReturnType<VektoRepository["getPassengerLiveBundle"]>>;
+  }
+
+  async getDriverLiveBundle(payload: { conductor_id: string; session_id?: string }) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "getDriverLiveBundle", payload);
+    return res.data as Awaited<ReturnType<VektoRepository["getDriverLiveBundle"]>>;
+  }
+
+  async addDriverExpense(payload: {
+    conductor_id: string;
+    categoria: DriverExpense["categoria"];
+    descripcion: string;
+    monto_nio: number;
+  }) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "addDriverExpense", payload);
+    this.writeState(state);
+    return res.data as DriverExpense;
+  }
+
+  async deleteDriverExpense(gastoId: string, conductorId: string) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "deleteDriverExpense", {
+      gasto_id: gastoId,
+      conductor_id: conductorId,
+    });
+    this.writeState(state);
+    return res.data as { ok: boolean };
+  }
+
+  async uploadDriverPoliceRecord(payload: {
+    conductor_id: string;
+    record_policia_url: string;
+    record_emision?: string;
+    record_vencimiento?: string;
+  }) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "uploadDriverPoliceRecord", payload);
+    this.writeState(state);
+    return res.data as Driver;
+  }
+
+  async markNotificationsRead(usuarioId: string) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "markNotificationsRead", { usuario_id: usuarioId });
+    this.writeState(state);
+    return res.data as { ok: boolean };
+  }
+
+  async adminGetNotifications(adminToken: string) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminGetNotifications", {}, adminToken);
+    return res.data as AppNotification[];
+  }
+
+  async adminSendNotification(
+    payload: {
+      destinatario_rol: AppNotification["destinatario_rol"];
+      destinatario_id?: string;
+      titulo: string;
+      mensaje: string;
+      tipo?: AppNotification["tipo"];
+    },
+    adminToken: string
+  ) {
+    const state = this.readState();
+    const res = executeVektoAction(state, "adminSendNotification", payload, adminToken);
+    this.writeState(state);
+    return res.data as AppNotification;
+  }
 }
 
 // ============================================================================
@@ -2413,6 +2600,69 @@ class GasApiRepository implements VektoRepository {
       { cupon_id: cuponId },
       adminToken
     );
+  }
+  logoutUserSession(payload: {
+    rol: "PASAJERO" | "CONDUCTOR";
+    usuario_id: string;
+    session_id?: string;
+  }) {
+    return this.post<{ ok: boolean }>("logoutUserSession", payload);
+  }
+  getPassengerLiveBundle(payload: {
+    pasajero_id: string;
+    session_id?: string;
+    active_ride_id?: string;
+  }) {
+    return this.post<Awaited<ReturnType<VektoRepository["getPassengerLiveBundle"]>>>(
+      "getPassengerLiveBundle",
+      payload
+    );
+  }
+  getDriverLiveBundle(payload: { conductor_id: string; session_id?: string }) {
+    return this.post<Awaited<ReturnType<VektoRepository["getDriverLiveBundle"]>>>(
+      "getDriverLiveBundle",
+      payload
+    );
+  }
+  addDriverExpense(payload: {
+    conductor_id: string;
+    categoria: DriverExpense["categoria"];
+    descripcion: string;
+    monto_nio: number;
+  }) {
+    return this.post<DriverExpense>("addDriverExpense", payload);
+  }
+  deleteDriverExpense(gastoId: string, conductorId: string) {
+    return this.post<{ ok: boolean }>("deleteDriverExpense", {
+      gasto_id: gastoId,
+      conductor_id: conductorId,
+    });
+  }
+  uploadDriverPoliceRecord(payload: {
+    conductor_id: string;
+    record_policia_url: string;
+    record_emision?: string;
+    record_vencimiento?: string;
+  }) {
+    return this.post<Driver>("uploadDriverPoliceRecord", payload);
+  }
+  markNotificationsRead(usuarioId: string) {
+    return this.post<{ ok: boolean }>("markNotificationsRead", { usuario_id: usuarioId });
+  }
+  adminGetNotifications(adminToken: string) {
+    return this.post<AppNotification[]>("adminGetNotifications", {}, adminToken);
+  }
+  adminSendNotification(
+    payload: {
+      destinatario_rol: AppNotification["destinatario_rol"];
+      destinatario_id?: string;
+      titulo: string;
+      mensaje: string;
+      tipo?: AppNotification["tipo"];
+    },
+    adminToken: string
+  ) {
+    return this.post<AppNotification>("adminSendNotification", payload, adminToken);
   }
 }
 

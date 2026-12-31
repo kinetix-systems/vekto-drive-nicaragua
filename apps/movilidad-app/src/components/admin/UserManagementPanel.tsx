@@ -14,8 +14,10 @@ import {
   Ban,
   ShieldCheck,
   Trash2,
+  Bell,
+  Send,
 } from "lucide-react";
-import type { AppConfigBundle, Driver, Passenger, Vehicle } from "@vekto/shared";
+import type { AppConfigBundle, AppNotification, Driver, Passenger, Vehicle } from "@vekto/shared";
 
 interface UserManagementPanelProps {
   config: AppConfigBundle;
@@ -56,6 +58,14 @@ interface UserManagementPanelProps {
     bloquear: boolean;
   }) => Promise<unknown>;
   onDeleteUser: (payload: { rol: "PASAJERO" | "CONDUCTOR"; usuario_id: string }) => Promise<unknown>;
+  notifications?: AppNotification[];
+  onSendNotification?: (payload: {
+    destinatario_rol: AppNotification["destinatario_rol"];
+    destinatario_id?: string;
+    titulo: string;
+    mensaje: string;
+    tipo: AppNotification["tipo"];
+  }) => Promise<unknown>;
 }
 
 export function UserManagementPanel({
@@ -70,8 +80,17 @@ export function UserManagementPanel({
   onUpdateDriverAndVehicle,
   onToggleBlockUser,
   onDeleteUser,
+  notifications = [],
+  onSendNotification,
 }: UserManagementPanelProps) {
-  const [subTab, setSubTab] = useState<"DIRECTORIO" | "ALTA_PASAJERO" | "ALTA_CONDUCTOR">("DIRECTORIO");
+  const [subTab, setSubTab] = useState<
+    "DIRECTORIO" | "ALTA_PASAJERO" | "ALTA_CONDUCTOR" | "NOTIFICACIONES"
+  >("DIRECTORIO");
+  const [notifRol, setNotifRol] = useState<AppNotification["destinatario_rol"]>("TODOS");
+  const [notifUserId, setNotifUserId] = useState("");
+  const [notifTipo, setNotifTipo] = useState<AppNotification["tipo"]>("INFO");
+  const [notifTitulo, setNotifTitulo] = useState("");
+  const [notifMensaje, setNotifMensaje] = useState("");
   const [search, setSearch] = useState("");
   const [lastWhatsappUrl, setLastWhatsappUrl] = useState<string>("");
   const [lastSuccessMsg, setLastSuccessMsg] = useState<string>("");
@@ -352,6 +371,19 @@ export function UserManagementPanel({
           >
             <Bike className="h-3.5 w-3.5" /> + Conductor Manual
           </button>
+          {onSendNotification && (
+            <button
+              type="button"
+              onClick={() => setSubTab("NOTIFICACIONES")}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                subTab === "NOTIFICACIONES"
+                  ? "bg-amber-400 text-slate-950"
+                  : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+              }`}
+            >
+              <Bell className="h-3.5 w-3.5" /> Enviar Notificación ({notifications.length})
+            </button>
+          )}
         </div>
       </div>
 
@@ -901,6 +933,165 @@ export function UserManagementPanel({
             {busy ? "Registrando..." : "Crear Conductor y Guardar en Cloud + Sheet"}
           </button>
         </form>
+      )}
+
+      {/* ================= SUB-TAB 4: ENVIAR NOTIFICACIONES ================= */}
+      {subTab === "NOTIFICACIONES" && onSendNotification && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!notifTitulo.trim() || !notifMensaje.trim()) return;
+              const res = await onSendNotification({
+                destinatario_rol: notifRol,
+                destinatario_id: notifRol === "USUARIO" ? notifUserId : undefined,
+                titulo: notifTitulo.trim(),
+                mensaje: notifMensaje.trim(),
+                tipo: notifTipo,
+              });
+              if (res) {
+                setLastSuccessMsg(`Notificación enviada a ${notifRol}.`);
+                setLastWhatsappUrl("");
+                setNotifTitulo("");
+                setNotifMensaje("");
+              }
+            }}
+            className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4"
+          >
+            <div className="text-sm font-extrabold text-white flex items-center gap-2">
+              <Bell className="h-4 w-4 text-amber-400" />
+              Enviar Notificación Directa a la App
+            </div>
+            <p className="text-xs text-slate-400">
+              Aparecerá al instante en la pestaña <strong>Avisos</strong> de conductores y en la campanita de pasajeros.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Destinatarios</label>
+                <select
+                  value={notifRol}
+                  onChange={(e) => setNotifRol(e.target.value as AppNotification["destinatario_rol"])}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+                >
+                  <option value="TODOS">Todos (Conductores + Pasajeros)</option>
+                  <option value="CONDUCTORES">Solo Conductores</option>
+                  <option value="PASAJEROS">Solo Pasajeros</option>
+                  <option value="USUARIO">Un Usuario Específico</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Categoría</label>
+                <select
+                  value={notifTipo}
+                  onChange={(e) => setNotifTipo(e.target.value as AppNotification["tipo"])}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+                >
+                  <option value="INFO">Información</option>
+                  <option value="PROMO">Promoción / 30 días 0%</option>
+                  <option value="DOCUMENTO">Recordatorio Documentos</option>
+                  <option value="ALERTA">Alerta Operativa</option>
+                </select>
+              </div>
+            </div>
+
+            {notifRol === "USUARIO" && (
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Seleccionar Usuario</label>
+                <select
+                  required
+                  value={notifUserId}
+                  onChange={(e) => setNotifUserId(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+                >
+                  <option value="">-- Elegir conductor o pasajero --</option>
+                  <optgroup label="Conductores">
+                    {conductores.map((c) => (
+                      <option key={c.conductor_id} value={c.conductor_id}>
+                        [Conductor] {c.nombre_completo} ({c.telefono_ni})
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Pasajeros">
+                    {pasajeros.map((p) => (
+                      <option key={p.pasajero_id} value={p.pasajero_id}>
+                        [Pasajero] {p.nombre} {p.apellido} ({p.telefono_ni})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Título del Aviso *</label>
+              <input
+                type="text"
+                required
+                value={notifTitulo}
+                onChange={(e) => setNotifTitulo(e.target.value)}
+                placeholder="Ej. 🎉 30 días gratis en Granada / Recordatorio Récord"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Mensaje *</label>
+              <textarea
+                rows={4}
+                required
+                value={notifMensaje}
+                onChange={(e) => setNotifMensaje(e.target.value)}
+                placeholder="Escribe el comunicado claro para tus usuarios..."
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="h-4 w-4" />
+              {busy ? "Enviando..." : "Enviar Notificación Ahora"}
+            </button>
+          </form>
+
+          <div className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+            <div className="text-sm font-extrabold text-white">
+              Historial de Notificaciones Enviadas ({notifications.length})
+            </div>
+            <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+              {notifications.length === 0 ? (
+                <div className="text-xs text-slate-500 text-center py-8">
+                  Aún no hay notificaciones registradas.
+                </div>
+              ) : (
+                notifications.map((n) => (
+                  <div
+                    key={n.notificacion_id}
+                    className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{n.titulo}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500/15 text-amber-300">
+                        {n.destinatario_rol}
+                        {n.destinatario_id ? ` · ${n.destinatario_id}` : ""}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{n.mensaje}</p>
+                    <div className="text-[10px] text-slate-500 flex items-center justify-between pt-1">
+                      <span>Por: {n.creado_por}</span>
+                      <span>
+                        {n.tipo} • {new Date(n.creado_en).toLocaleString("es-NI")}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ================= MODAL EDITAR PASAJERO ================= */}

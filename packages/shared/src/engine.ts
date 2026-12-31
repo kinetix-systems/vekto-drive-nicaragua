@@ -11,12 +11,14 @@ import { stateToSheetsBackupBundle } from "./sheetsBackup.js";
 import type {
   AdminRole,
   AdminSession,
+  AppNotification,
   BankAccount,
   CityConfig,
   Coupon,
   DashboardSnapshot,
   DocRequirement,
   Driver,
+  DriverExpense,
   DriverQueueItem,
   GlobalConfig,
   NavAppPreference,
@@ -119,6 +121,63 @@ function verifyUserPassword(
     return candidate.length >= 4;
   }
   return stored === hashUserPassword(candidate);
+}
+
+function addBusinessDaysIso(businessDays: number): string {
+  const date = new Date();
+  let added = 0;
+  while (added < businessDays) {
+    date.setDate(date.getDate() + 1);
+    const day = date.getDay();
+    if (day !== 0 && day !== 6) added++;
+  }
+  return date.toISOString();
+}
+
+function issueSingleSession(
+  state: SandboxDatabaseState,
+  role: "PASAJERO" | "CONDUCTOR",
+  id: string
+): string {
+  if (!state.active_sessions) state.active_sessions = {};
+  const sessionId = `SES-${Date.now().toString(36).toUpperCase()}-${Math.random()
+    .toString(36)
+    .slice(2, 8)
+    .toUpperCase()}`;
+  state.active_sessions[`${role}:${id}`] = {
+    session_id: sessionId,
+    updated_at: new Date().toISOString(),
+  };
+  return sessionId;
+}
+
+function isSessionValid(
+  state: SandboxDatabaseState,
+  role: "PASAJERO" | "CONDUCTOR",
+  id: string,
+  sessionId?: string
+): boolean {
+  const active = state.active_sessions?.[`${role}:${id}`];
+  if (!active) return true; // Retrocompatibilidad antes de emitir sesión única
+  if (!sessionId) return false;
+  return active.session_id === sessionId;
+}
+
+function getUserNotifications(
+  state: SandboxDatabaseState,
+  role: "PASAJERO" | "CONDUCTOR",
+  userId: string
+): AppNotification[] {
+  const list = state.notificaciones || [];
+  return list
+    .filter((n) => {
+      if (n.destinatario_rol === "TODOS") return true;
+      if (role === "CONDUCTOR" && n.destinatario_rol === "CONDUCTORES") return true;
+      if (role === "PASAJERO" && n.destinatario_rol === "PASAJEROS") return true;
+      if (n.destinatario_rol === "USUARIO" && n.destinatario_id === userId) return true;
+      return false;
+    })
+    .slice(0, 40);
 }
 
 function parseAdminToken(token?: string): AdminSession["admin"] | null {
@@ -411,14 +470,18 @@ export function executeVektoAction(
         if (!verifyUserPassword(state, "PASAJERO", existing.pasajero_id, rawPassword)) {
           throw new Error("Contraseña incorrecta. Verifica tu contraseña o solicita restablecerla en Soporte.");
         }
-        let savedCred = false;
         if (!state.user_credentials?.[`PASAJERO:${existing.pasajero_id}`]) {
           setUserPassword(state, "PASAJERO", existing.pasajero_id, rawPassword);
-          savedCred = true;
         }
+        const sessionId = issueSingleSession(state, "PASAJERO", existing.pasajero_id);
         return {
-          data: { token: `VEKTO_PAX:${existing.pasajero_id}`, pasajero: existing, es_nuevo: false },
-          mutated: expiredAny || savedCred,
+          data: {
+            token: `VEKTO_PAX:${existing.pasajero_id}:${sessionId}`,
+            session_id: sessionId,
+            pasajero: existing,
+            es_nuevo: false,
+          },
+          mutated: true,
         };
       }
       const nombre = String(payload.nombre || "").trim();
@@ -444,8 +507,14 @@ export function executeVektoAction(
       };
       state.pasajeros.push(created);
       setUserPassword(state, "PASAJERO", created.pasajero_id, rawPassword);
+      const sessionId = issueSingleSession(state, "PASAJERO", created.pasajero_id);
       return {
-        data: { token: `VEKTO_PAX:${created.pasajero_id}`, pasajero: created, es_nuevo: true },
+        data: {
+          token: `VEKTO_PAX:${created.pasajero_id}:${sessionId}`,
+          session_id: sessionId,
+          pasajero: created,
+          es_nuevo: true,
+        },
         mutated: true,
       };
     }
@@ -481,17 +550,21 @@ export function executeVektoAction(
       if (!verifyUserPassword(state, "CONDUCTOR", driver.conductor_id, rawPassword)) {
         throw new Error("Contraseña incorrecta. Verifica tu contraseña o solicita restablecerla al Admin.");
       }
-      let savedCred = false;
       if (!state.user_credentials?.[`CONDUCTOR:${driver.conductor_id}`]) {
         setUserPassword(state, "CONDUCTOR", driver.conductor_id, rawPassword);
-        savedCred = true;
       }
+      const sessionId = issueSingleSession(state, "CONDUCTOR", driver.conductor_id);
       const vehiculos = state.vehiculos.filter(
         (v) => v.conductor_id === driver.conductor_id && v.activo
       );
       return {
-        data: { token: `VEKTO_DRV:${driver.conductor_id}`, conductor: driver, vehiculos },
-        mutated: expiredAny || savedCred,
+        data: {
+          token: `VEKTO_DRV:${driver.conductor_id}:${sessionId}`,
+          session_id: sessionId,
+          conductor: driver,
+          vehiculos,
+        },
+        mutated: true,
       };
     }
 
@@ -515,6 +588,10 @@ export function executeVektoAction(
       const ciudadId = String(payload.ciudad_id || "ESTELI").toUpperCase();
       const city = state.config.ciudades.find((c) => c.ciudad_id === ciudadId);
 
+      const recordUrl = String(payload.record_policia_url || "").trim();
+      const recordPendiente = !recordUrl;
+      const recordLimite5Habiles = recordPendiente ? addBusinessDaysIso(5) : "";
+
       const conductor: Driver = {
         conductor_id: conductorId,
         telefono_ni: telefono,
@@ -529,8 +606,10 @@ export function executeVektoAction(
         cedula_frente_url: String(payload.cedula_frente_url || ""),
         cedula_reverso_url: String(payload.cedula_reverso_url || ""),
         selfie_cedula_url: String(payload.selfie_cedula_url || ""),
-        record_policia_url: String(payload.record_policia_url || ""),
+        record_policia_url: recordUrl,
         record_vencimiento: String(payload.record_vencimiento || ""),
+        record_policia_pendiente: recordPendiente,
+        record_policia_limite: recordLimite5Habiles,
         licencia_numero: String(payload.licencia_numero || "").toUpperCase(),
         licencia_categoria: String(payload.licencia_categoria || ""),
         licencia_vencimiento: String(payload.licencia_vencimiento || ""),
@@ -544,11 +623,11 @@ export function executeVektoAction(
         revisado_por: "",
         fecha_decision: "",
         online: false,
-        lat_actual: city?.lat_centro || 13.0918,
-        lng_actual: city?.lng_centro || -86.3538,
+        lat_actual: city?.lat_centro || 11.9344,
+        lng_actual: city?.lng_centro || -85.956,
         ultima_actualizacion_gps: now,
         es_conductor_fundador: false,
-        exento_comision_hasta: "",
+        exento_comision_hasta: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
         saldo_billetera_nio: 0,
         calificacion_promedio: 5.0,
         total_viajes: 0,
@@ -583,8 +662,29 @@ export function executeVektoAction(
       if (drvPassword.length >= 4) {
         setUserPassword(state, "CONDUCTOR", conductorId, drvPassword);
       }
+      if (recordPendiente) {
+        if (!state.notificaciones) state.notificaciones = [];
+        state.notificaciones.unshift({
+          notificacion_id: genId("NOTIF"),
+          destinatario_rol: "USUARIO",
+          destinatario_id: conductorId,
+          titulo: "⏳ Récord de Policía — Plazo de 5 días hábiles",
+          mensaje: `Ya puedes probar Vekto Drive. Recuerda subir tu Récord de Policía actualizado (máx. 3 meses de emisión) antes del ${recordLimite5Habiles.slice(0, 10)} desde tu Perfil para seguir haciendo viajes.`,
+          tipo: "DOCUMENTO",
+          leido_por: [],
+          creado_por: "Sistema Vekto Drive",
+          creado_en: now,
+        });
+      }
+      const sessionId = issueSingleSession(state, "CONDUCTOR", conductorId);
       return {
-        data: { token: `VEKTO_DRV:${conductorId}`, conductor, vehiculo, sla_limite_48h: limit48h },
+        data: {
+          token: `VEKTO_DRV:${conductorId}:${sessionId}`,
+          session_id: sessionId,
+          conductor,
+          vehiculo,
+          sla_limite_48h: limit48h,
+        },
         mutated: true,
       };
     }
@@ -1409,9 +1509,22 @@ export function executeVektoAction(
       drv.estado_verificacion = "APROBADO";
       drv.documentos_rechazados = [];
       drv.es_conductor_fundador = true;
-      drv.motivo_decision = "Aprobado en 1 clic (<48h)";
+      drv.exento_comision_hasta = new Date(Date.now() + 30 * 24 * 3600000).toISOString();
+      drv.motivo_decision = "Aprobado en 1 clic (<48h) · 30 días 0% comisión";
       drv.revisado_por = admin.email;
       drv.fecha_decision = now;
+      if (!state.notificaciones) state.notificaciones = [];
+      state.notificaciones.unshift({
+        notificacion_id: genId("NOTIF"),
+        destinatario_rol: "USUARIO",
+        destinatario_id: drv.conductor_id,
+        titulo: "🎉 ¡Cuenta Aprobada! 30 días con 0% comisión",
+        mensaje: `Felicidades ${drv.nombre_completo}, tu cuenta ya está activa en ${drv.ciudad_id}. Disfrutá 30 días libres de comisión (ganás el 100% de tus viajes).${drv.record_policia_pendiente ? " Recuerda subir tu Récord de Policía dentro de 5 días hábiles desde tu Perfil." : ""}`,
+        tipo: "PROMO",
+        leido_por: [],
+        creado_por: admin.nombre,
+        creado_en: now,
+      });
       const msg = renderTpl(state, "WHATSAPP_APROBADO", {
         nombre: drv.nombre_completo,
         modalidad: drv.modalidad,
@@ -2015,6 +2128,318 @@ export function executeVektoAction(
         codigo: found.codigo,
       });
       return { data: { ok: true, cupon_id: cuponId }, mutated: true };
+    }
+
+    // ==================== SESIÓN ÚNICA + BUNDLES BFF ULTRARRÁPIDOS ====================
+    case "logoutUserSession": {
+      const rol = String(payload.rol || "").toUpperCase() as "PASAJERO" | "CONDUCTOR";
+      const uid = String(payload.usuario_id || "");
+      const sid = String(payload.session_id || "");
+      if (state.active_sessions && uid && rol) {
+        const key = `${rol}:${uid}`;
+        if (!sid || state.active_sessions[key]?.session_id === sid) {
+          delete state.active_sessions[key];
+          if (rol === "CONDUCTOR") {
+            const drv = state.conductores.find((d) => d.conductor_id === uid);
+            if (drv) drv.online = false;
+          }
+          return { data: { ok: true }, mutated: true };
+        }
+      }
+      return { data: { ok: true }, mutated: expiredAny };
+    }
+
+    case "getPassengerLiveBundle": {
+      const pasajeroId = String(payload.pasajero_id || "");
+      const sessionId = String(payload.session_id || "");
+      const activeRideId = String(payload.active_ride_id || "");
+      const pax = state.pasajeros.find((p) => p.pasajero_id === pasajeroId) || null;
+      const valid = pax ? isSessionValid(state, "PASAJERO", pasajeroId, sessionId) : false;
+      if (!valid || !pax || pax.estado !== "ACTIVO") {
+        return {
+          data: {
+            session_valid: false,
+            reason:
+              !pax
+                ? "Cuenta no encontrada."
+                : pax.estado !== "ACTIVO"
+                ? "Tu cuenta fue bloqueada o suspendida."
+                : "Tu cuenta inició sesión en otro dispositivo. Solo se permite una sesión activa a la vez.",
+            state_version: state.state_version || 1,
+          },
+          mutated: expiredAny,
+        };
+      }
+
+      const history = state.viajes.filter((v) => v.pasajero_id === pasajeroId);
+      const openRide =
+        (activeRideId ? history.find((r) => r.viaje_id === activeRideId) : null) ||
+        history.find((r) =>
+          ["BUSCANDO", "ASIGNADO", "CONDUCTOR_LLEGO", "EN_CURSO"].includes(r.estado)
+        ) ||
+        null;
+
+      const rideForDetail = openRide && !["COMPLETADO", "CANCELADO"].includes(openRide.estado)
+        ? openRide
+        : activeRideId
+        ? history.find((r) => r.viaje_id === activeRideId && r.estado === "COMPLETADO") || null
+        : null;
+
+      const ofertas =
+        rideForDetail && rideForDetail.estado === "BUSCANDO"
+          ? state.ofertas
+              .filter((o) => o.viaje_id === rideForDetail.viaje_id && o.estado === "PENDIENTE")
+              .map((o) => ({
+                ...o,
+                conductor: state.conductores.find((d) => d.conductor_id === o.conductor_id) || null,
+                vehiculo: state.vehiculos.find((v) => v.vehiculo_id === o.vehiculo_id) || null,
+              }))
+          : [];
+
+      const conductor = rideForDetail?.conductor_id
+        ? state.conductores.find((d) => d.conductor_id === rideForDetail.conductor_id) || null
+        : null;
+      const vehiculo = rideForDetail?.vehiculo_id
+        ? state.vehiculos.find((v) => v.vehiculo_id === rideForDetail.vehiculo_id) || null
+        : null;
+      const unreadTripChat = rideForDetail
+        ? state.chat_viajes.filter(
+            (m) => m.viaje_id === rideForDetail.viaje_id && m.remitente_rol === "CONDUCTOR" && !m.leido
+          ).length
+        : 0;
+
+      return {
+        data: {
+          session_valid: true,
+          state_version: state.state_version || 1,
+          pasajero: pax,
+          ride: rideForDetail,
+          ofertas,
+          conductor,
+          vehiculo,
+          unread_trip_chat: unreadTripChat,
+          ride_history: history.slice(0, 30),
+          notifications: getUserNotifications(state, "PASAJERO", pasajeroId),
+        },
+        mutated: expiredAny,
+      };
+    }
+
+    case "getDriverLiveBundle": {
+      const conductorId = String(payload.conductor_id || "");
+      const sessionId = String(payload.session_id || "");
+      const drv = state.conductores.find((d) => d.conductor_id === conductorId) || null;
+      const valid = drv ? isSessionValid(state, "CONDUCTOR", conductorId, sessionId) : false;
+      if (!valid || !drv || drv.estado_verificacion === "SUSPENDIDO") {
+        return {
+          data: {
+            session_valid: false,
+            reason:
+              !drv
+                ? "Cuenta de conductor no encontrada."
+                : drv.estado_verificacion === "SUSPENDIDO"
+                ? "Tu cuenta fue suspendida por el administrador."
+                : "Tu cuenta de conductor inició sesión en otro dispositivo. Solo se permite una sesión activa.",
+            state_version: state.state_version || 1,
+          },
+          mutated: expiredAny,
+        };
+      }
+
+      const vehiculos = state.vehiculos.filter((v) => v.conductor_id === conductorId && v.activo);
+      const city = state.config.ciudades.find((c) => c.ciudad_id === drv.ciudad_id);
+      const history = state.viajes.filter((v) => v.conductor_id === conductorId);
+      const completed = history.filter((v) => v.estado === "COMPLETADO");
+      const activeRide =
+        history.find((v) => ["ASIGNADO", "CONDUCTOR_LLEGO", "EN_CURSO"].includes(v.estado)) || null;
+
+      const activeRidePassenger = activeRide
+        ? state.pasajeros.find((p) => p.pasajero_id === activeRide.pasajero_id) || null
+        : null;
+      const unreadTripChat = activeRide
+        ? state.chat_viajes.filter(
+            (m) => m.viaje_id === activeRide.viaje_id && m.remitente_rol === "PASAJERO" && !m.leido
+          ).length
+        : 0;
+
+      const availableRides = state.viajes
+        .filter((v) => {
+          if (v.estado !== "BUSCANDO") return false;
+          if (v.ciudad_id !== drv.ciudad_id) return false;
+          const reqCat = v.tipo_servicio === "CARRO" || v.tipo_servicio === "CARRO_AC" ? "CARRO" : "MOTO";
+          if (drv.modalidad !== "AMBOS" && drv.modalidad !== reqCat) return false;
+          return true;
+        })
+        .map((v) => {
+          const pax = state.pasajeros.find((p) => p.pasajero_id === v.pasajero_id);
+          return {
+            ...v,
+            distancia_al_pasajero_km: haversineKm(drv.lat_actual, drv.lng_actual, v.origen_lat, v.origen_lng),
+            pasajero: pax
+              ? {
+                  nombre: `${pax.nombre} ${pax.apellido}`,
+                  calificacion_promedio: pax.calificacion_promedio,
+                  total_viajes: pax.total_viajes,
+                  cedula_verificada: pax.cedula_verificada,
+                }
+              : null,
+          };
+        });
+
+      const pendingOffers = state.ofertas.filter(
+        (o) => o.conductor_id === conductorId && o.estado === "PENDIENTE"
+      );
+
+      const movs = state.billetera.filter((m) => m.conductor_id === conductorId);
+      const gananciasTotales = completed.reduce((sum, r) => sum + r.ganancia_neta_conductor_nio, 0);
+      const ahorro0 = completed
+        .filter((r) => r.modo_lanzamiento_aplicado)
+        .reduce((sum, r) => sum + Math.round(r.precio_final_nio * 0.1), 0);
+
+      const wallet = {
+        conductor_id: conductorId,
+        saldo_billetera_nio: drv.saldo_billetera_nio,
+        modo_lanzamiento_gratis:
+          Boolean(city?.modo_lanzamiento_gratis) || state.config.global.modo_lanzamiento_global,
+        es_conductor_fundador: drv.es_conductor_fundador,
+        exento_comision_hasta: drv.exento_comision_hasta,
+        saldo_minimo_requerido_nio: city?.saldo_minimo_billetera_nio || 50,
+        ganancias_totales_nio: gananciasTotales,
+        ahorro_comision_0_pct_nio: ahorro0,
+        cuentas_bancarias: state.config.cuentas_bancarias.filter((b) => b.activa),
+        movimientos: movs,
+      };
+
+      const expenses = (state.gastos_conductores || []).filter(
+        (g) => g.conductor_id === conductorId
+      );
+
+      return {
+        data: {
+          session_valid: true,
+          state_version: state.state_version || 1,
+          conductor: drv,
+          vehiculos,
+          wallet,
+          available_rides: availableRides,
+          pending_offers: pendingOffers,
+          active_ride: activeRide,
+          active_ride_passenger: activeRidePassenger
+            ? {
+                pasajero_id: activeRidePassenger.pasajero_id,
+                nombre: `${activeRidePassenger.nombre} ${activeRidePassenger.apellido}`,
+                telefono_ni: activeRidePassenger.telefono_ni,
+                calificacion_promedio: activeRidePassenger.calificacion_promedio,
+                total_viajes: activeRidePassenger.total_viajes,
+              }
+            : null,
+          unread_trip_chat: unreadTripChat,
+          ride_history: history.slice(0, 50),
+          expenses: expenses.slice(0, 50),
+          notifications: getUserNotifications(state, "CONDUCTOR", conductorId),
+        },
+        mutated: expiredAny,
+      };
+    }
+
+    // ==================== GASTOS DEL CONDUCTOR Y RÉCORD DE POLICÍA 5 DÍAS HÁBILES ====================
+    case "addDriverExpense": {
+      const conductorId = String(payload.conductor_id || "");
+      const monto = Number(payload.monto_nio || 0);
+      if (!conductorId || !Number.isFinite(monto) || monto <= 0) {
+        throw new Error("Ingresa un monto de gasto válido en C$.");
+      }
+      if (!state.gastos_conductores) state.gastos_conductores = [];
+      const item: DriverExpense = {
+        gasto_id: genId("GAS"),
+        conductor_id: conductorId,
+        categoria: (payload.categoria as DriverExpense["categoria"]) || "COMBUSTIBLE",
+        descripcion: String(payload.descripcion || "Gasto operativo").trim(),
+        monto_nio: monto,
+        creado_en: now,
+      };
+      state.gastos_conductores.unshift(item);
+      return { data: item, mutated: true };
+    }
+
+    case "deleteDriverExpense": {
+      const gastoId = String(payload.gasto_id || "");
+      const conductorId = String(payload.conductor_id || "");
+      if (state.gastos_conductores) {
+        state.gastos_conductores = state.gastos_conductores.filter(
+          (g) => !(g.gasto_id === gastoId && g.conductor_id === conductorId)
+        );
+      }
+      return { data: { ok: true }, mutated: true };
+    }
+
+    case "uploadDriverPoliceRecord": {
+      const conductorId = String(payload.conductor_id || "");
+      const recordUrl = String(payload.record_policia_url || "").trim();
+      const fechaEmision = String(payload.record_emision || "").trim();
+      const recordVenc = String(payload.record_vencimiento || "").trim();
+      const drv = state.conductores.find((d) => d.conductor_id === conductorId);
+      if (!drv) throw new Error("Conductor no encontrado.");
+      if (!recordUrl) throw new Error("Debes adjuntar la foto de tu Récord de Policía.");
+      if (fechaEmision) {
+        const diffDays = (Date.now() - new Date(fechaEmision).getTime()) / (1000 * 3600 * 24);
+        if (diffDays > 95) {
+          throw new Error("El Récord de Policía debe tener máximo 3 meses de emisión.");
+        }
+      }
+      drv.record_policia_url = recordUrl;
+      if (recordVenc) drv.record_vencimiento = recordVenc;
+      drv.record_policia_pendiente = false;
+      drv.record_policia_limite = "";
+      return { data: drv, mutated: true };
+    }
+
+    // ==================== NOTIFICACIONES EN VIVO (ADMIN -> CONDUCTORES / PASAJEROS) ====================
+    case "markNotificationsRead": {
+      const userId = String(payload.usuario_id || "");
+      if (!userId || !state.notificaciones) return { data: { ok: true }, mutated: expiredAny };
+      let changed = false;
+      state.notificaciones.forEach((n) => {
+        if (!n.leido_por.includes(userId)) {
+          n.leido_por.push(userId);
+          changed = true;
+        }
+      });
+      return { data: { ok: true }, mutated: expiredAny || changed };
+    }
+
+    case "adminGetNotifications": {
+      requireAdmin(token);
+      return { data: state.notificaciones || [], mutated: expiredAny };
+    }
+
+    case "adminSendNotification": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "SOPORTE", "VALIDADOR"]);
+      const titulo = String(payload.titulo || "").trim();
+      const mensaje = String(payload.mensaje || "").trim();
+      if (!titulo || !mensaje) throw new Error("Título y mensaje son obligatorios.");
+      if (!state.notificaciones) state.notificaciones = [];
+      const item: AppNotification = {
+        notificacion_id: genId("NOTIF"),
+        destinatario_rol:
+          (payload.destinatario_rol as AppNotification["destinatario_rol"]) || "TODOS",
+        destinatario_id: String(payload.destinatario_id || "").trim(),
+        titulo,
+        mensaje,
+        tipo: (payload.tipo as AppNotification["tipo"]) || "INFO",
+        leido_por: [],
+        creado_por: admin.nombre,
+        creado_en: now,
+      };
+      state.notificaciones.unshift(item);
+      if (state.notificaciones.length > 120) {
+        state.notificaciones = state.notificaciones.slice(0, 120);
+      }
+      pushAuditLog(state, admin, "ENVIAR_NOTIFICACION", "Notificaciones", item.notificacion_id, {
+        destinatario_rol: item.destinatario_rol,
+        titulo: item.titulo,
+      });
+      return { data: item, mutated: true };
     }
 
     case "getCouponsAndLogs": {

@@ -25,9 +25,11 @@ import {
   Loader2,
   X,
   Move,
+  Bell,
 } from "lucide-react";
 import type {
   AppConfigBundle,
+  AppNotification,
   CityConfig,
   Driver,
   LandmarkSearchResult,
@@ -60,7 +62,10 @@ interface PassengerRideExperienceProps {
   config: AppConfigBundle;
   city: CityConfig;
   passenger: Passenger;
+  sessionId?: string;
   isLightTheme: boolean;
+  onPassengerUpdated?: (next: Passenger) => void;
+  onSessionKicked?: (reason: string) => void;
 }
 
 function getCityPresets(city: CityConfig) {
@@ -125,7 +130,10 @@ export function PassengerRideExperience({
   config,
   city,
   passenger,
+  sessionId,
   isLightTheme,
+  onPassengerUpdated,
+  onSessionKicked,
 }: PassengerRideExperienceProps) {
   const repo = getVektoRepository();
   const g = config.global;
@@ -191,8 +199,12 @@ export function PassengerRideExperience({
   const [showRatingModal, setShowRatingModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [history, setHistory] = useState<Ride[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const inFlightRef = useRef(false);
+  const lastVersionRef = useRef(0);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 1000);
@@ -489,56 +501,75 @@ export function PassengerRideExperience({
     setOfferNio(selectedFare.tarifa_sugerida_nio);
   }, [selectedFare.tarifa_sugerida_nio, serviceType]);
 
-  const refreshRideState = useCallback(async () => {
-    try {
-      const list = await repo.getRideHistory("PASAJERO", passenger.pasajero_id);
-      setHistory(list);
-
-      const openRide =
-        (activeRideId ? list.find((r) => r.viaje_id === activeRideId) : null) ||
-        list.find((r) =>
-          ["BUSCANDO", "ASIGNADO", "CONDUCTOR_LLEGO", "EN_CURSO"].includes(r.estado)
-        );
-
-      if (openRide && !["COMPLETADO", "CANCELADO"].includes(openRide.estado)) {
-        setActiveRideId(openRide.viaje_id);
-        const detail = await repo.getRideDetail(openRide.viaje_id);
-        setRideDetail({
-          viaje: detail.viaje,
-          ofertas: detail.ofertas,
-          conductor: detail.conductor,
-          vehiculo: detail.vehiculo,
+  const refreshRideState = useCallback(
+    async (force = false) => {
+      if (inFlightRef.current && !force) return;
+      if (typeof document !== "undefined" && document.hidden && !force) return;
+      inFlightRef.current = true;
+      try {
+        const bundle = await repo.getPassengerLiveBundle({
+          pasajero_id: passenger.pasajero_id,
+          session_id: sessionId,
+          active_ride_id: activeRideId || undefined,
         });
-        const msgs = await repo.getTripMessages(openRide.viaje_id);
-        setUnreadTripChat(msgs.filter((m) => m.remitente_rol === "CONDUCTOR" && !m.leido).length);
-      } else if (activeRideId) {
-        const detail = await repo.getRideDetail(activeRideId).catch(() => null);
-        if (detail?.viaje.estado === "COMPLETADO") {
+
+        if (!bundle.session_valid) {
+          onSessionKicked?.(
+            bundle.reason || "Tu sesión fue cerrada porque se inició en otro dispositivo."
+          );
+          return;
+        }
+
+        if (!force && bundle.state_version < lastVersionRef.current) return;
+        lastVersionRef.current = bundle.state_version;
+
+        if (bundle.pasajero) onPassengerUpdated?.(bundle.pasajero);
+        if (bundle.ride_history) setHistory(bundle.ride_history);
+        if (bundle.notifications) setNotifications(bundle.notifications);
+        setUnreadTripChat(bundle.unread_trip_chat || 0);
+
+        if (bundle.ride && !["COMPLETADO", "CANCELADO"].includes(bundle.ride.estado)) {
+          setActiveRideId(bundle.ride.viaje_id);
           setRideDetail({
-            viaje: detail.viaje,
-            ofertas: detail.ofertas,
-            conductor: detail.conductor,
-            vehiculo: detail.vehiculo,
+            viaje: bundle.ride,
+            ofertas: bundle.ofertas || [],
+            conductor: bundle.conductor || null,
+            vehiculo: bundle.vehiculo || null,
+          });
+        } else if (bundle.ride && bundle.ride.estado === "COMPLETADO") {
+          setRideDetail({
+            viaje: bundle.ride,
+            ofertas: [],
+            conductor: bundle.conductor || null,
+            vehiculo: bundle.vehiculo || null,
           });
           setShowRatingModal(true);
         } else {
           setRideDetail(null);
           setActiveRideId(null);
         }
+      } catch {
+        // graceful offline resilience
+      } finally {
+        inFlightRef.current = false;
       }
-    } catch {
-      // graceful offline resilience
-    }
-  }, [repo, passenger.pasajero_id, activeRideId]);
+    },
+    [repo, passenger.pasajero_id, sessionId, activeRideId, onPassengerUpdated, onSessionKicked]
+  );
 
   useEffect(() => {
-    refreshRideState();
-    const unsub = subscribeSandboxSync(() => refreshRideState());
-    // Polling rápido de 2s cuando hay viaje/búsqueda activa para respuesta inmediata
-    const pollMs = activeRideId ? 2000 : 8000;
-    const poll = setInterval(() => refreshRideState(), pollMs);
+    refreshRideState(true);
+    const unsub = subscribeSandboxSync(() => refreshRideState(true));
+    const onVis = () => {
+      if (!document.hidden) refreshRideState(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    // 1 sola petición rápida cada 2.5s cuando hay búsqueda/viaje activo; 10s en reposo
+    const pollMs = activeRideId ? 2500 : 10000;
+    const poll = setInterval(() => refreshRideState(false), pollMs);
     return () => {
       unsub();
+      document.removeEventListener("visibilitychange", onVis);
       clearInterval(poll);
     };
   }, [refreshRideState, activeRideId]);
@@ -786,7 +817,34 @@ export function PassengerRideExperience({
           )}
           <button
             type="button"
-            onClick={() => setShowHistory((v) => !v)}
+            onClick={() => {
+              setShowNotifs((v) => !v);
+              setShowHistory(false);
+              repo.markNotificationsRead(passenger.pasajero_id).catch(() => {});
+              setNotifications((prev) =>
+                prev.map((n) =>
+                  n.leido_por.includes(passenger.pasajero_id)
+                    ? n
+                    : { ...n, leido_por: [...n.leido_por, passenger.pasajero_id] }
+                )
+              );
+            }}
+            className="relative h-9 w-9 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white shadow-xl flex items-center justify-center cursor-pointer"
+            title="Notificaciones"
+          >
+            <Bell className="h-4 w-4 text-[#B4F000]" />
+            {notifications.filter((n) => !n.leido_por.includes(passenger.pasajero_id)).length > 0 && (
+              <span className="absolute -top-1 -right-1 h-4 min-w-[16px] px-1 rounded-full bg-[#EF4444] text-white text-[9px] font-black flex items-center justify-center">
+                {notifications.filter((n) => !n.leido_por.includes(passenger.pasajero_id)).length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowHistory((v) => !v);
+              setShowNotifs(false);
+            }}
             className="h-9 w-9 rounded-full bg-[#0B1120]/90 backdrop-blur-md border border-white/10 text-white shadow-xl flex items-center justify-center cursor-pointer"
             title="Historial de viajes"
           >
@@ -1690,6 +1748,44 @@ export function PassengerRideExperience({
               <XCircle className="h-4 w-4" />
               {ride.estado === "EN_CURSO" ? "Cancelar / Abortar Viaje en Curso" : "Cancelar Viaje"}
             </button>
+          </div>
+        )}
+
+        {/* Notificaciones desplegables para Pasajero */}
+        {showNotifs && (
+          <div className="mt-5 pt-4 border-t space-y-2.5" style={{ borderColor }}>
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-display font-extrabold flex items-center gap-1.5">
+                <Bell className="h-3.5 w-3.5 text-[#059669]" />
+                Notificaciones ({notifications.length})
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNotifs(false)}
+                className="text-[11px] font-bold"
+                style={{ color: textSecondary }}
+              >
+                Cerrar ✕
+              </button>
+            </div>
+            {notifications.length === 0 ? (
+              <div className="text-xs py-2" style={{ color: textSecondary }}>
+                Sin notificaciones nuevas.
+              </div>
+            ) : (
+              notifications.slice(0, 8).map((n) => (
+                <div
+                  key={n.notificacion_id}
+                  style={{ backgroundColor: subSurface, borderColor }}
+                  className="p-3 rounded-2xl border space-y-1 text-xs"
+                >
+                  <div className="font-bold">{n.titulo}</div>
+                  <div className="text-[11px]" style={{ color: textSecondary }}>
+                    {n.mensaje}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         )}
 

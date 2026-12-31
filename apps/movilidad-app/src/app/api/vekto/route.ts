@@ -30,10 +30,14 @@ let writeQueue: Promise<unknown> = Promise.resolve();
 let lastAutoBackupTs = 0;
 let cachedCloudState: SandboxDatabaseState | null = null;
 let cachedCloudAt = 0;
-const READ_CACHE_TTL_MS = 2000;
+const READ_CACHE_TTL_MS = 10000;
 
-const READ_ONLY_ACTIONS = new Set([
-  "getAppConfig",
+// Solo cacheamos getAppConfig (configuración semi-estática) para eliminar al 100%
+// la intermitencia entre instancias serverless de Vercel en viajes y radar en vivo.
+const STATIC_CACHED_ACTIONS = new Set(["getAppConfig"]);
+const DIRECT_FRESH_READ_ACTIONS = new Set([
+  "getDriverLiveBundle",
+  "getPassengerLiveBundle",
   "getDriverStatus",
   "getAvailableRidesForDriver",
   "getDriverPendingOffers",
@@ -48,6 +52,7 @@ const READ_ONLY_ACTIONS = new Set([
   "getDriverApprovalQueue",
   "getCouponsAndLogs",
   "getUsersDirectory",
+  "adminGetNotifications",
 ]);
 
 async function readCloudState(preferCache = false): Promise<SandboxDatabaseState> {
@@ -112,6 +117,7 @@ const REALTIME_SHEETS_SYNC_ACTIONS = new Set([
   "updatePassengerProfile",
   "submitDriverApplication",
   "registerDriver",
+  "uploadDriverPoliceRecord",
   "adminCreatePassenger",
   "adminCreateDriver",
   "adminResetUserPassword",
@@ -247,14 +253,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Lecturas rápidas sin esperar cola de escrituras si hay caché caliente
-  if (READ_ONLY_ACTIONS.has(action)) {
+  // Lectura rápida: caché 10s solo para getAppConfig; lectura FRESCA directa para bundles en vivo (0 intermitencia)
+  if (STATIC_CACHED_ACTIONS.has(action) || DIRECT_FRESH_READ_ACTIONS.has(action)) {
     try {
-      const state = await readCloudState(true);
+      const state = await readCloudState(STATIC_CACHED_ACTIONS.has(action));
       const { data } = executeVektoAction(state, action, payload, token);
       return NextResponse.json(
         { ok: true, data, timestamp: new Date().toISOString() },
-        { headers: { "Cache-Control": "no-store, max-age=0" } }
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" } }
       );
     } catch (err) {
       return NextResponse.json(
@@ -275,6 +281,7 @@ export async function POST(req: NextRequest) {
     const { data, mutated } = executeVektoAction(state, action, payload, token);
 
     if (mutated) {
+      state.state_version = (state.state_version || 1) + 1;
       await writeCloudState(state);
     }
 

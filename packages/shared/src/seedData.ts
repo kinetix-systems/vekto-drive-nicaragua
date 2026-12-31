@@ -6,8 +6,10 @@
 import type {
   AdminLog,
   AppConfigBundle,
+  AppNotification,
   Coupon,
   Driver,
+  DriverExpense,
   Passenger,
   Rating,
   Ride,
@@ -34,6 +36,10 @@ export interface SandboxDatabaseState {
   cupones: Coupon[];
   admins_logs: AdminLog[];
   user_credentials?: Record<string, string>;
+  active_sessions?: Record<string, { session_id: string; updated_at: string }>;
+  notificaciones?: AppNotification[];
+  gastos_conductores?: DriverExpense[];
+  state_version?: number;
 }
 
 function hoursOffsetIso(hours: number): string {
@@ -58,9 +64,9 @@ export function createInitialSandboxState(): SandboxDatabaseState {
         color_fondo: "#F8FAFC",
         tema_default: "LIGHT",
         banner_pasajero_texto:
-          "⚡ VEKTO MOTO C$20/km · VEKTO AUTO C$40/km · Tu ruta exacta, al precio justo.",
+          "⚡ Vekto Drive Granada — Tu ruta exacta, al precio justo.",
         banner_conductor_texto:
-          "🚀 Arrancá con Vekto Drive: 0% comisión, 100% para vos.",
+          "🚀 30 días GRATIS: 0% comisión — Te quedas con el 100% de cada viaje.",
         tasa_cambio_usd_nio: 36.62,
         modo_mantenimiento: false,
         modo_lanzamiento_global: true,
@@ -1358,9 +1364,38 @@ export function createInitialSandboxState(): SandboxDatabaseState {
         accion: "INICIALIZAR_PLATAFORMA_PILOTO",
         entidad: "Config_Ciudades",
         entidad_id: "NICARAGUA",
-        detalle_json: JSON.stringify({ ciudades: 7, moto_km: 20, carro_km: 40, comision_lanzamiento: 0 }),
+        detalle_json: JSON.stringify({ ciudades: 17, piloto: "GRANADA", dias_gratis: 30 }),
         creado_en: hoursOffsetIso(-72),
       },
     ],
+    notificaciones: [
+      {
+        notificacion_id: "NOTIF-INIT-DRV30",
+        destinatario_rol: "CONDUCTORES",
+        destinatario_id: "",
+        titulo: "🚀 ¡30 días con 0% Comisión!",
+        mensaje:
+          "Durante tus primeros 30 días en Vekto Drive te quedas con el 100% de cada viaje. Además tienes 5 días hábiles para cargar tu Récord de Policía (emitido en los últimos 3 meses).",
+        tipo: "PROMO",
+        leido_por: [],
+        creado_por: "Vekto Drive Nicaragua",
+        creado_en: now,
+      },
+      {
+        notificacion_id: "NOTIF-INIT-ALL",
+        destinatario_rol: "TODOS",
+        destinatario_id: "",
+        titulo: "⚡ Bienvenido a Vekto Drive Granada",
+        mensaje:
+          "Pide Moto, Auto o Envíos al precio justo, paga en efectivo y califica de 0 a 5 estrellas cada viaje.",
+        tipo: "INFO",
+        leido_por: [],
+        creado_por: "Vekto Drive Nicaragua",
+        creado_en: now,
+      },
+    ],
+    gastos_conductores: [],
+    active_sessions: {},
+    state_version: 1,
   };
 }

@@ -21,6 +21,7 @@ import type {
   AdminLog,
   AdminSession,
   AppConfigBundle,
+  AppNotification,
   BankAccount,
   CityConfig,
   Coupon,
@@ -61,6 +62,7 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
     pasajeros: Passenger[];
     conductores: Array<Driver & { vehiculos: Vehicle[] }>;
   }>({ pasajeros: [], conductores: [] });
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [financeData, setFinanceData] = useState<{
     cupones: Coupon[];
@@ -80,13 +82,14 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [cfg, snap, drvQueue, tktList, fin, dir] = await Promise.all([
+      const [cfg, snap, drvQueue, tktList, fin, dir, notifs] = await Promise.all([
         repo.getAppConfig(),
         repo.getDashboardSnapshot(session.token),
         repo.getDriverApprovalQueue("TODOS", session.token),
         repo.getSupportTickets({}, session.token),
         repo.getCouponsAndLogs(session.token),
         repo.getUsersDirectory(session.token),
+        repo.adminGetNotifications(session.token),
       ]);
       setConfig(cfg);
       setSnapshot(snap);
@@ -94,6 +97,7 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
       setTickets(tktList);
       setFinanceData(fin);
       setUsersDir(dir);
+      setNotifications(notifs);
     } catch (err) {
       showToast("err", err instanceof Error ? err.message : "Error cargando datos");
     }
@@ -646,6 +650,14 @@ export function AdminShell({ session, onLogout }: AdminShellProps) {
                   "del-usr",
                   () => repo.adminDeleteUser(payload, session.token),
                   "Usuario eliminado permanentemente y registrado en auditoría."
+                )
+              }
+              notifications={notifications}
+              onSendNotification={(payload) =>
+                runAction(
+                  "send-notif",
+                  () => repo.adminSendNotification(payload, session.token),
+                  "Notificación enviada en tiempo real a los usuarios."
                 )
               }
             />

@@ -25,6 +25,7 @@ import { useDeviceProfile } from "@/hooks/useDeviceProfile";
 
 interface AuthScreenProps {
   config: AppConfigBundle;
+  sessionNotice?: string;
   onPassengerLogin: (token: string, passenger: Passenger) => void;
   onDriverLogin: (token: string, driver: Driver, vehicles: Vehicle[]) => void;
   onOpenDriverWizard: () => void;
@@ -32,6 +33,7 @@ interface AuthScreenProps {
 
 export function AuthScreen({
   config,
+  sessionNotice,
   onPassengerLogin,
   onDriverLogin,
   onOpenDriverWizard,
@@ -213,9 +215,16 @@ export function AuthScreen({
             <p className="text-xs sm:text-sm text-[#94A3B8]">
               {tab === "PASAJERO"
                 ? "Ingresa con tu número de celular para cotizar y pedir tu Moto o Auto."
-                : "Arranca con Vekto Drive: 0% comisión en lanzamiento, 100% para ti."}
+                : "30 días libres de comisión: te quedas con el 100% de cada viaje."}
             </p>
           </div>
+
+          {sessionNotice && (
+            <div className="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-semibold flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+              <span>{sessionNotice}</span>
+            </div>
+          )}
 
           {/* Tarjeta principal con vidrio oscuro elegante */}
           <div className="rounded-[28px] bg-[#151E32]/90 backdrop-blur-xl border border-white/[0.08] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.45)] space-y-5">
@@ -405,7 +414,7 @@ export function AuthScreen({
                     Crear Cuenta / Registrarme como Conductor
                   </button>
                   <p className="text-[11px] text-emerald-200/80 text-center">
-                    Moto, Carro o Ambos • Verificación rápida en menos de 48 horas
+                    30 días 0% comisión (100% para ti) • 5 días hábiles para subir Récord de Policía
                   </p>
                 </div>
 

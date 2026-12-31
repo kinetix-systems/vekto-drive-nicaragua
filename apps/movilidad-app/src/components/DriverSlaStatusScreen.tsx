@@ -214,19 +214,31 @@ export function DriverSlaStatusScreen({
           Resumen de Expediente ({driver.ciudad_id} • {driver.modalidad})
         </div>
         {[
-          { label: "Cédula de Identidad + Selfie", ok: Boolean(driver.cedula_frente_url) },
-          { label: "Récord de Policía (Conducta)", ok: Boolean(driver.record_policia_url) },
-          { label: "Licencia de Conducir Vigente", ok: Boolean(driver.licencia_frente_url) },
-          { label: "Vehículo + Circulación + SOA Ley 431", ok: true },
+          { label: "Cédula de Identidad + Selfie", ok: Boolean(driver.cedula_frente_url), pendingText: "Pendiente" },
+          {
+            label: "Récord de Policía (Conducta)",
+            ok: Boolean(driver.record_policia_url),
+            pendingText: driver.record_policia_pendiente
+              ? `Plazo 5 días hábiles (${driver.record_policia_limite?.slice(0, 10) || "próximo"})`
+              : "Pendiente",
+          },
+          { label: "Licencia de Conducir Vigente", ok: Boolean(driver.licencia_frente_url), pendingText: "Pendiente" },
+          { label: "Vehículo + Circulación + SOA Ley 431", ok: true, pendingText: "Pendiente" },
         ].map((row) => (
           <div
             key={row.label}
             className="flex items-center justify-between text-xs py-2 border-b border-slate-800/70 last:border-0"
           >
             <span className="text-slate-300">{row.label}</span>
-            <span className="text-emerald-400 font-bold flex items-center gap-1">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Recibido
-            </span>
+            {row.ok ? (
+              <span className="text-emerald-400 font-bold flex items-center gap-1">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Recibido
+              </span>
+            ) : (
+              <span className="text-amber-400 font-bold flex items-center gap-1 text-[11px]">
+                <Clock className="h-3.5 w-3.5" /> {row.pendingText}
+              </span>
+            )}
           </div>
         ))}
       </div>

@@ -130,6 +130,7 @@ export function DriverOnboardingWizard({
   const [cedulaReverso, setCedulaReverso] = useState("");
   const [selfieCedula, setSelfieCedula] = useState("");
   const [recordPolicia, setRecordPolicia] = useState("");
+  const [deferPoliceRecord, setDeferPoliceRecord] = useState(true);
   const [recordVencimiento, setRecordVencimiento] = useState("2027-06-30");
 
   // Paso 3: Licencia Vigente
@@ -184,8 +185,12 @@ export function DriverOnboardingWizard({
         setError("Cédula inválida. Formato exacto: XXX-XXXXXX-XXXXL (ej. 161-140395-0007N).");
         return false;
       }
-      if (!cedulaFrente || !cedulaReverso || !selfieCedula || !recordPolicia) {
-        setError("Debes subir Cédula (frente y reverso), Selfie con Cédula y Récord de Policía.");
+      if (!cedulaFrente || !cedulaReverso || !selfieCedula || (!deferPoliceRecord && !recordPolicia)) {
+        setError(
+          deferPoliceRecord
+            ? "Debes subir Cédula (frente y reverso) y Selfie con Cédula."
+            : "Debes subir Cédula (frente y reverso), Selfie con Cédula y Récord de Policía (o activar el plazo de 5 días hábiles)."
+        );
         return false;
       }
     }
@@ -249,8 +254,8 @@ export function DriverOnboardingWizard({
         cedula_frente_url: cedulaFrente,
         cedula_reverso_url: cedulaReverso,
         selfie_cedula_url: selfieCedula,
-        record_policia_url: recordPolicia,
-        record_vencimiento: recordVencimiento,
+        record_policia_url: deferPoliceRecord ? "" : recordPolicia,
+        record_vencimiento: deferPoliceRecord ? "" : recordVencimiento,
         licencia_numero: licenciaNumero,
         licencia_categoria: licenciaCategoria,
         licencia_vencimiento: licenciaVencimiento,
@@ -310,10 +315,10 @@ export function DriverOnboardingWizard({
           style={{ backgroundColor: g.color_primario, color: "#090D16" }}
         >
           <div className="text-xs font-black uppercase">
-            🚀 Registro Conductor inDrive Nicaragua — 0% Comisión Lanzamiento
+            🚀 Registro Conductor Vekto Drive — 30 Días Libres de Comisión (100% para ti)
           </div>
           <div className="text-[11px] font-semibold">
-            Verificamos tu expediente en menos de {g.sla_verificacion_horas} horas y ganas insignia de Conductor Fundador.
+            Verificamos tu cuenta en menos de {g.sla_verificacion_horas}h, ganas insignia Fundador y tienes 5 días hábiles para subir tu Récord de Policía.
           </div>
         </div>
 
@@ -500,22 +505,47 @@ export function DriverOnboardingWizard({
                 value={selfieCedula}
                 onChange={setSelfieCedula}
               />
-              <PhotoUploadCard
-                label="Récord de Policía (Certificado de Conducta)"
-                hint="Emitido por la Policía Nacional de Nicaragua y vigente."
-                value={recordPolicia}
-                onChange={setRecordPolicia}
-              />
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
-                  Fecha de Vencimiento del Récord de Policía
+              {/* Flexibilidad Récord de Policía: 5 días hábiles de prueba + máx. 3 meses emisión */}
+              <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/40 p-3.5 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={deferPoliceRecord}
+                    onChange={(e) => setDeferPoliceRecord(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-lime-400"
+                  />
+                  <div>
+                    <div className="text-xs font-extrabold text-emerald-300">
+                      Subir Récord de Policía después (Plazo de 5 días hábiles)
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                      Regístrate y prueba la app hoy mismo sin barreras. Tendrás{" "}
+                      <strong className="text-white">5 días hábiles</strong> para cargar tu Récord de Policía actualizado (máximo 3 meses de emisión) desde tu Perfil y seguir haciendo viajes.
+                    </p>
+                  </div>
                 </label>
-                <input
-                  type="date"
-                  value={recordVencimiento}
-                  onChange={(e) => setRecordVencimiento(e.target.value)}
-                  className="w-full min-h-[48px] bg-slate-950 border border-slate-800 rounded-xl px-3 text-xs text-white"
-                />
+
+                {!deferPoliceRecord && (
+                  <div className="space-y-3 pt-2 border-t border-emerald-500/20">
+                    <PhotoUploadCard
+                      label="Récord de Policía (Certificado de Conducta)"
+                      hint="Emitido por la Policía Nacional (máximo 3 meses de antigüedad)."
+                      value={recordPolicia}
+                      onChange={setRecordPolicia}
+                    />
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        Fecha de Vencimiento del Récord de Policía
+                      </label>
+                      <input
+                        type="date"
+                        value={recordVencimiento}
+                        onChange={(e) => setRecordVencimiento(e.target.value)}
+                        className="w-full min-h-[48px] bg-slate-950 border border-slate-800 rounded-xl px-3 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}

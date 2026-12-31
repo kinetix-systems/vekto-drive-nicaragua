@@ -256,6 +256,8 @@ export interface Driver {
   saldo_billetera_nio: number;
   calificacion_promedio: number;
   total_viajes: number;
+  record_policia_pendiente?: boolean;
+  record_policia_limite?: string;
 }
 
 export interface DriverQueueItem extends Driver {
@@ -434,6 +436,27 @@ export interface AdminLog {
   entidad: string;
   entidad_id: string;
   detalle_json: string;
+  creado_en: string;
+}
+
+export interface AppNotification {
+  notificacion_id: string;
+  destinatario_rol: "TODOS" | "CONDUCTORES" | "PASAJEROS" | "USUARIO";
+  destinatario_id: string;
+  titulo: string;
+  mensaje: string;
+  tipo: "INFO" | "PROMO" | "ALERTA" | "DOCUMENTO";
+  leido_por: string[];
+  creado_por: string;
+  creado_en: string;
+}
+
+export interface DriverExpense {
+  gasto_id: string;
+  conductor_id: string;
+  categoria: "COMBUSTIBLE" | "MANTENIMIENTO" | "LAVADO" | "OTRO";
+  descripcion: string;
+  monto_nio: number;
   creado_en: string;
 }
 
