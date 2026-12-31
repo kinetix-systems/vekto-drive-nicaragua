@@ -224,8 +224,8 @@ export function AuthScreen({
             </h2>
             <p className="text-xs sm:text-sm text-[#94A3B8]">
               {tab === "PASAJERO"
-                ? "Ingresá con tu número +505 para cotizar y pedir tu Moto o Auto."
-                : "Arrancá con Vekto Drive: 0% comisión, 100% para vos."}
+                ? "Ingresa con tu número de celular para cotizar y pedir tu Moto o Auto."
+                : "Arranca con Vekto Drive: 0% comisión en lanzamiento, 100% para ti."}
             </p>
           </div>
 
@@ -272,9 +272,43 @@ export function AuthScreen({
 
             {tab === "PASAJERO" ? (
               <form onSubmit={handlePassengerSubmit} className="space-y-4">
+                {/* Selector súper visible: Crear Cuenta (prioridad lanzamiento) vs Iniciar Sesión */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRegisteringPax(true);
+                      setError("");
+                    }}
+                    className={`min-h-[44px] px-3 rounded-2xl border-2 text-xs font-display font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      isRegisteringPax
+                        ? "bg-[#059669] border-[#10B981] text-white shadow-lg shadow-emerald-500/20"
+                        : "bg-[#059669]/15 border-[#10B981]/50 text-[#34D399] hover:bg-[#059669]/25"
+                    }`}
+                  >
+                    <UserPlus className="h-4 w-4 shrink-0" />
+                    Crear Cuenta
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRegisteringPax(false);
+                      setError("");
+                    }}
+                    className={`min-h-[44px] px-3 rounded-2xl border-2 text-xs font-display font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      !isRegisteringPax
+                        ? "bg-white/10 border-[#B4F000] text-white"
+                        : "bg-[#0B1120] border-white/10 text-[#94A3B8] hover:text-white"
+                    }`}
+                  >
+                    <KeyRound className="h-4 w-4 shrink-0" />
+                    Iniciar Sesión
+                  </button>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
-                    Número de Teléfono (Nicaragua)
+                    Número de Celular
                   </label>
                   <div className="flex gap-2">
                     <div className="relative flex-1">
@@ -305,7 +339,7 @@ export function AuthScreen({
 
                 <div>
                   <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
-                    PIN de Acceso (4 dígitos)
+                    {isRegisteringPax ? "Crea un PIN de Acceso (4 dígitos)" : "PIN de Acceso (4 dígitos)"}
                   </label>
                   <div className="relative">
                     <KeyRound className="h-4 w-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -360,26 +394,59 @@ export function AuthScreen({
                     ? "Verificando..."
                     : isRegisteringPax
                     ? "Crear mi Cuenta Pasajero"
-                    : "Continuar"}
+                    : "Ingresar con mi Celular"}
                   <ArrowRight className="h-4 w-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsRegisteringPax((v) => !v)}
-                  className="w-full text-center text-xs text-[#94A3B8] hover:text-white transition cursor-pointer"
-                >
-                  {isRegisteringPax
-                    ? "¿Ya tienes cuenta? Iniciar sesión"
-                    : "¿Primera vez en Vekto Drive? Crear cuenta"}
-                </button>
+                {/* Banner rápido para registro de conductores incluso desde vista Pasajero */}
+                <div className="pt-2 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={onOpenDriverWizard}
+                    className="w-full min-h-[46px] rounded-2xl bg-[#059669]/15 hover:bg-[#059669]/25 border border-[#10B981]/40 text-[#34D399] font-display font-extrabold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <Bike className="h-4 w-4 shrink-0" />
+                    ¿Quieres manejar? Regístrate como Conductor (0% Comisión)
+                  </button>
+                </div>
               </form>
             ) : (
               <div className="space-y-4">
+                {/* CTA Principal Prioritario de Registro para Conductores en Lanzamiento */}
+                <div className="p-3.5 rounded-2xl bg-[#059669]/15 border-2 border-[#10B981]/60 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-display font-extrabold uppercase tracking-wide text-[#34D399]">
+                      🚀 Nuevo Conductor · Lanzamiento
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#B4F000] text-[#0B1120] text-[10px] font-black">
+                      0% COMISIÓN
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenDriverWizard}
+                    className="w-full min-h-[50px] rounded-xl bg-[#059669] hover:bg-emerald-500 text-white font-display font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Crear Cuenta / Registrarme como Conductor
+                  </button>
+                  <p className="text-[11px] text-emerald-200/80 text-center">
+                    Moto, Carro o Ambos • Verificación rápida en menos de 48 horas
+                  </p>
+                </div>
+
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-white/10" />
+                  <span className="mx-3 text-[11px] font-semibold text-[#94A3B8]">
+                    ¿Ya estás registrado? Inicia sesión
+                  </span>
+                  <div className="flex-grow border-t border-white/10" />
+                </div>
+
                 <form onSubmit={handleDriverSubmit} className="space-y-3.5">
                   <div>
                     <label className="block text-xs font-semibold text-[#94A3B8] mb-1.5">
-                      Teléfono de Conductor (+505)
+                      Número de Celular
                     </label>
                     <input
                       type="tel"
@@ -412,17 +479,6 @@ export function AuthScreen({
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </form>
-
-                <div className="pt-3 border-t border-white/[0.08]">
-                  <button
-                    type="button"
-                    onClick={onOpenDriverWizard}
-                    className="w-full min-h-[52px] rounded-2xl bg-[#059669]/15 hover:bg-[#059669]/25 border border-[#059669]/50 text-[#10B981] font-display font-extrabold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Registrarme como Conductor (0% Comisión • &lt;48h)
-                  </button>
-                </div>
               </div>
             )}
           </div>
