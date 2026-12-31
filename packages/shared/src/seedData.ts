@@ -39,6 +39,10 @@ export interface SandboxDatabaseState {
   active_sessions?: Record<string, { session_id: string; updated_at: string }>;
   notificaciones?: AppNotification[];
   gastos_conductores?: DriverExpense[];
+  telegram_support_links?: Record<
+    string,
+    { usuario_id: string; rol: "PASAJERO" | "CONDUCTOR"; ticket_id?: string }
+  >;
   state_version?: number;
 }
 

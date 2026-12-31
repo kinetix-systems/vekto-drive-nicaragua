@@ -258,6 +258,8 @@ export interface Driver {
   total_viajes: number;
   record_policia_pendiente?: boolean;
   record_policia_limite?: string;
+  record_policia_estado?: "PENDIENTE" | "EN_REVISION" | "APROBADO" | "RECHAZADO";
+  record_policia_emision?: string;
 }
 
 export interface DriverQueueItem extends Driver {

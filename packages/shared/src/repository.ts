@@ -410,6 +410,7 @@ export interface VektoRepository {
       cuentas_bancarias: BankAccount[];
       movimientos: WalletMovement[];
     };
+    police_record_locked?: boolean;
     available_rides?: Array<
       Ride & {
         distancia_al_pasajero_km: number;

@@ -165,7 +165,7 @@ export function SupportChatDrawer({
                 Soporte en Vivo • {g.app_nombre}
               </div>
               <div className="text-[10px] text-emerald-400">
-                Conectado al equipo Admin en Nicaragua
+                Conectado en vivo con @VektoDrive_bot (Telegram) y Admin
               </div>
             </div>
           </div>
@@ -182,14 +182,24 @@ export function SupportChatDrawer({
         {view === "LIST" && (
           <div className="flex-1 flex flex-col justify-between overflow-hidden">
             <div className="p-4 space-y-3 overflow-y-auto flex-1">
+              <a
+                href={`https://t.me/VektoDrive_bot?start=soporte_${userRole}_${encodeURIComponent(userId)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full min-h-[52px] rounded-2xl bg-[#0EA5E9] hover:bg-sky-400 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg transition"
+              >
+                ✈️ Asistencia Inmediata en Telegram (@VektoDrive_bot)
+                <ExternalLink className="h-4 w-4" />
+              </a>
+
               <button
                 type="button"
                 onClick={() => setView("NEW")}
-                className="w-full min-h-[50px] rounded-2xl font-black text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                className="w-full min-h-[48px] rounded-2xl font-black text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer"
                 style={{ backgroundColor: g.color_primario, color: "#090D16" }}
               >
                 <Plus className="h-4 w-4" />
-                Iniciar Nuevo Chat de Soporte
+                Chat Directo Aquí en la App (Sincronizado con Telegram)
               </button>
 
               <div className="text-[11px] font-bold text-slate-400 pt-1">

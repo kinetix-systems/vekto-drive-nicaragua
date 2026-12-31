@@ -155,6 +155,16 @@ export function DriverRadarExperience({
     new Date().toISOString().slice(0, 10)
   );
   const [policeMsg, setPoliceMsg] = useState("");
+  const [policeLockedFromServer, setPoliceLockedFromServer] = useState(false);
+
+  const policeRecordLocked =
+    policeLockedFromServer ||
+    Boolean(
+      driver.record_policia_pendiente &&
+        driver.record_policia_estado !== "APROBADO" &&
+        driver.record_policia_limite &&
+        nowTick > new Date(driver.record_policia_limite).getTime()
+    );
 
   // Control anti-intermitencia: 1 sola petición en vuelo + versión monótona
   const inFlightRef = useRef(false);
@@ -191,6 +201,7 @@ export function DriverRadarExperience({
 
         if (bundle.conductor) onDriverUpdated(bundle.conductor);
         if (bundle.wallet) setWallet(bundle.wallet);
+        setPoliceLockedFromServer(Boolean(bundle.police_record_locked));
         if (bundle.available_rides) setAvailableRides(bundle.available_rides);
         if (bundle.pending_offers) setPendingOffers(bundle.pending_offers);
         setActiveRide(bundle.active_ride || null);
@@ -259,8 +270,13 @@ export function DriverRadarExperience({
       refreshRadar(true);
     } catch (err) {
       onDriverUpdated({ ...driver, online: !targetOnline });
-      setOnlineError(err instanceof Error ? err.message : "No se pudo cambiar estado");
-      setActiveTab("BILLETERA");
+      const msg = err instanceof Error ? err.message : "No se pudo cambiar estado";
+      setOnlineError(msg);
+      if (msg.toLowerCase().includes("récord") || msg.toLowerCase().includes("record")) {
+        setActiveTab("PERFIL");
+      } else {
+        setActiveTab("BILLETERA");
+      }
     } finally {
       setTogglingOnline(false);
     }
@@ -523,38 +539,74 @@ export function DriverRadarExperience({
               </button>
             </div>
 
-            {/* Aviso flotante de Récord de Policía pendiente (5 días hábiles) */}
+            {/* Aviso flotante de Récord de Policía pendiente / vencido (5 días hábiles) */}
             {driver.record_policia_pendiente && !activeRide && (
               <button
                 type="button"
                 onClick={() => setActiveTab("PERFIL")}
-                className="absolute top-20 left-3 right-3 max-w-md mx-auto z-20 px-3.5 py-2 rounded-2xl bg-[#FFFBEB]/95 border border-[#F59E0B] text-[#92400E] text-[11px] font-bold shadow-lg flex items-center justify-between gap-2 cursor-pointer"
+                className={`absolute top-20 left-3 right-3 max-w-md mx-auto z-20 px-3.5 py-2.5 rounded-2xl border text-[11px] font-bold shadow-lg flex items-center justify-between gap-2 cursor-pointer ${
+                  policeRecordLocked
+                    ? "bg-[#FEF2F2]/95 border-[#EF4444] text-[#991B1B]"
+                    : driver.record_policia_estado === "EN_REVISION"
+                    ? "bg-[#EFF6FF]/95 border-[#0EA5E9] text-[#075985]"
+                    : "bg-[#FFFBEB]/95 border-[#F59E0B] text-[#92400E]"
+                }`}
               >
                 <span>
-                  ⏳ Récord de Policía pendiente (plazo 5 días hábiles
-                  {driver.record_policia_limite
-                    ? `: ${driver.record_policia_limite.slice(0, 10)}`
-                    : ""}
-                  )
+                  {policeRecordLocked
+                    ? driver.record_policia_estado === "EN_REVISION"
+                      ? "🔒 Cuenta en pausa: tu Récord de Policía está EN REVISIÓN por el Admin."
+                      : "🔒 Plazo de 5 días hábiles vencido: sube tu Récord de Policía para desbloquear."
+                    : driver.record_policia_estado === "EN_REVISION"
+                    ? "📋 Récord de Policía enviado — En revisión por el Admin."
+                    : `⏳ Récord de Policía pendiente (plazo 5 días hábiles${
+                        driver.record_policia_limite
+                          ? `: ${driver.record_policia_limite.slice(0, 10)}`
+                          : ""
+                      })`}
                 </span>
-                <span className="underline shrink-0">Subir →</span>
+                <span className="underline shrink-0">Ver →</span>
               </button>
             )}
 
-            {/* BOTÓN CIRCULAR GIGANTE ESTILO UBER "CONECTAR" CUANDO ESTÁ OFFLINE */}
+            {/* BOTÓN CIRCULAR GIGANTE ESTILO UBER "CONECTAR" O BLOQUEO POR PLAZO 5 DÍAS VENCIDO */}
             {!driver.online && !activeRide && (
-              <div className="absolute bottom-8 left-0 right-0 z-20 flex flex-col items-center justify-center pointer-events-none">
-                <button
-                  type="button"
-                  disabled={togglingOnline}
-                  onClick={handleToggleOnline}
-                  className="pointer-events-auto h-24 w-24 rounded-full bg-[#0B1120] border-[5px] border-[#B4F000] text-[#B4F000] shadow-[0_0_35px_rgba(180,240,0,0.45)] hover:scale-105 active:scale-95 transition flex flex-col items-center justify-center cursor-pointer"
-                >
-                  <Power className="h-7 w-7 mb-0.5" />
-                  <span className="text-[11px] font-display font-black tracking-wider">
-                    CONECTAR
-                  </span>
-                </button>
+              <div className="absolute bottom-8 left-4 right-4 z-20 flex flex-col items-center justify-center pointer-events-none">
+                {policeRecordLocked ? (
+                  <div className="pointer-events-auto max-w-sm w-full rounded-3xl bg-[#0B1120]/95 border-2 border-[#EF4444] text-white p-4 text-center shadow-2xl space-y-2.5">
+                    <div className="text-xs font-display font-black text-[#FCA5A5]">
+                      {driver.record_policia_estado === "EN_REVISION"
+                        ? "⏳ Récord de Policía en Revisión"
+                        : "🔒 Cuenta Bloqueada — Plazo de 5 Días Vencido"}
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {driver.record_policia_estado === "EN_REVISION"
+                        ? "Ya recibimos tu Récord de Policía. En cuanto el administrador lo apruebe, tu botón CONECTAR se habilitará automáticamente."
+                        : "Cumpliste los 5 días hábiles de prueba. Sube tu Récord de Policía actualizado (máx. 3 meses de emisión) y espera la aprobación para volver a conectarte."}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("PERFIL")}
+                      className="w-full min-h-[42px] rounded-xl bg-[#EF4444] hover:bg-red-600 text-white font-display font-extrabold text-xs cursor-pointer"
+                    >
+                      {driver.record_policia_estado === "EN_REVISION"
+                        ? "Ver Estado en Mi Perfil"
+                        : "Subir Récord de Policía Ahora →"}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={togglingOnline}
+                    onClick={handleToggleOnline}
+                    className="pointer-events-auto h-24 w-24 rounded-full bg-[#0B1120] border-[5px] border-[#B4F000] text-[#B4F000] shadow-[0_0_35px_rgba(180,240,0,0.45)] hover:scale-105 active:scale-95 transition flex flex-col items-center justify-center cursor-pointer"
+                  >
+                    <Power className="h-7 w-7 mb-0.5" />
+                    <span className="text-[11px] font-display font-black tracking-wider">
+                      CONECTAR
+                    </span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1455,20 +1507,38 @@ export function DriverRadarExperience({
               </div>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                  driver.record_policia_pendiente || !driver.record_policia_url
+                  policeRecordLocked
+                    ? "bg-red-500/20 text-[#DC2626]"
+                    : driver.record_policia_estado === "EN_REVISION"
+                    ? "bg-sky-500/20 text-[#0284C7]"
+                    : driver.record_policia_estado === "RECHAZADO"
+                    ? "bg-red-500/20 text-[#DC2626]"
+                    : driver.record_policia_pendiente || !driver.record_policia_url
                     ? "bg-amber-500/20 text-[#D97706]"
                     : "bg-emerald-500/20 text-[#059669]"
                 }`}
               >
-                {driver.record_policia_pendiente || !driver.record_policia_url
+                {policeRecordLocked
+                  ? driver.record_policia_estado === "EN_REVISION"
+                    ? "BLOQUEADO · EN REVISIÓN"
+                    : "BLOQUEADO · PLAZO VENCIDO"
+                  : driver.record_policia_estado === "EN_REVISION"
+                  ? "EN REVISIÓN POR ADMIN"
+                  : driver.record_policia_estado === "RECHAZADO"
+                  ? "OBSERVADO · SUBIR NUEVO"
+                  : driver.record_policia_pendiente || !driver.record_policia_url
                   ? "PENDIENTE (5 DÍAS HÁBILES)"
-                  : "CARGADO ✓"}
+                  : "APROBADO ✓"}
               </span>
             </div>
             <p className="text-[11px]" style={{ color: textSecondary }}>
-              {driver.record_policia_pendiente
-                ? `Tienes hasta el ${driver.record_policia_limite?.slice(0, 10) || "5 días hábiles"} para subir tu Récord de Policía actualizado y continuar realizando viajes sin interrupción.`
-                : "Puedes actualizar tu Récord de Policía en cualquier momento desde aquí."}
+              {policeRecordLocked
+                ? "Tu plazo de 5 días hábiles venció y tu cuenta está pausada. Sube tu Récord de Policía actualizado (máx. 3 meses de emisión); al ser aprobado por el administrador se desbloqueará automáticamente."
+                : driver.record_policia_estado === "EN_REVISION"
+                ? "Tu Récord de Policía fue enviado al administrador para aprobación. Recibirás una notificación en cuanto quede validado."
+                : driver.record_policia_pendiente
+                ? `Tienes hasta el ${driver.record_policia_limite?.slice(0, 10) || "5 días hábiles"} para subir tu Récord de Policía actualizado y que sea aprobado. Al vencerse el plazo la cuenta se bloqueará hasta su aprobación.`
+                : "Tu Récord de Policía está aprobado. Puedes actualizarlo en cualquier momento desde aquí."}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>

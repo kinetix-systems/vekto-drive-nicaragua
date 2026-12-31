@@ -11,7 +11,9 @@ import {
   bindAdminChatId,
   buildDriverReviewMessage,
   getTelegramConfig,
+  notifySupportMessageTelegram,
   resolveAdminChatId,
+  sendSupportReplyToTelegramUser,
   sendTelegramPhotoFromDataUrl,
   telegramApi,
 } from "@/lib/telegram";
@@ -117,6 +119,10 @@ export async function POST(req: NextRequest) {
     message?: {
       chat?: { id?: number | string; first_name?: string; username?: string };
       text?: string;
+      reply_to_message?: {
+        text?: string;
+        caption?: string;
+      };
     };
     callback_query?: {
       id: string;
@@ -304,15 +310,128 @@ export async function POST(req: NextRequest) {
           show_alert: true,
         });
       }
+    } else if (parts[0] === "rec" && parts.length >= 3) {
+      // Aprobar o rechazar Récord de Policía (plazo 5 días hábiles) en 1 clic desde Telegram
+      const actionType = parts[1];
+      const conductorId = parts.slice(2).join(":");
+      const state = await readLiveState();
+      const adminToken = getInternalAdminToken(state);
+      try {
+        if (actionType === "approve") {
+          executeVektoAction(state, "approveDriverPoliceRecord", { conductor_id: conductorId }, adminToken);
+        } else {
+          executeVektoAction(
+            state,
+            "rejectDriverPoliceRecord",
+            {
+              conductor_id: conductorId,
+              motivo: "Documento ilegible o con más de 3 meses de emisión (revisado en Telegram).",
+            },
+            adminToken
+          );
+        }
+        state.state_version = (state.state_version || 1) + 1;
+        await writeLiveState(state);
+        const snapshotCopy = structuredClone(state);
+        after(async () => {
+          await syncSheetsAfterTelegramMutation(snapshotCopy);
+        });
+        await telegramApi("answerCallbackQuery", {
+          callback_query_id: cb.id,
+          text:
+            actionType === "approve"
+              ? "✅ Récord de Policía APROBADO — Conductor habilitado"
+              : "❌ Récord rechazado — Se notificó al conductor",
+        });
+        if (messageId) {
+          await telegramApi("editMessageText", {
+            chat_id: chatId,
+            message_id: messageId,
+            text: `${cb.message?.text || ""}\n\n${
+              actionType === "approve"
+                ? "✅ <b>RÉCORD APROBADO EN 1 CLIC — CONDUCTOR HABILITADO</b>"
+                : "❌ <b>RÉCORD RECHAZADO — SE SOLICITÓ NUEVA FOTO AL CONDUCTOR</b>"
+            }`,
+            parse_mode: "HTML",
+          });
+        }
+      } catch (err) {
+        await telegramApi("answerCallbackQuery", {
+          callback_query_id: cb.id,
+          text: `Error: ${err instanceof Error ? err.message : "No se pudo actualizar"}`,
+          show_alert: true,
+        });
+      }
+    } else if (parts[0] === "tkt" && parts[1] === "resolve" && parts.length >= 3) {
+      // Resolver ticket de soporte en 1 clic desde Telegram
+      const ticketId = parts.slice(2).join(":");
+      const state = await readLiveState();
+      const adminToken = getInternalAdminToken(state);
+      try {
+        executeVektoAction(state, "resolveSupportTicket", { ticket_id: ticketId }, adminToken);
+        state.state_version = (state.state_version || 1) + 1;
+        await writeLiveState(state);
+        const snapshotCopy = structuredClone(state);
+        after(async () => {
+          await syncSheetsAfterTelegramMutation(snapshotCopy);
+        });
+        await telegramApi("answerCallbackQuery", {
+          callback_query_id: cb.id,
+          text: `✅ Ticket ${ticketId} marcado como RESUELTO`,
+        });
+        if (messageId) {
+          await telegramApi("editMessageText", {
+            chat_id: chatId,
+            message_id: messageId,
+            text: `${cb.message?.text || ""}\n\n✅ <b>TICKET RESUELTO DESDE TELEGRAM</b>`,
+            parse_mode: "HTML",
+          });
+        }
+      } catch (err) {
+        await telegramApi("answerCallbackQuery", {
+          callback_query_id: cb.id,
+          text: `Error: ${err instanceof Error ? err.message : "No se pudo resolver"}`,
+          show_alert: true,
+        });
+      }
     }
 
     return NextResponse.json({ ok: true });
   }
 
-  // ==================== 2. COMANDOS DE TEXTO EN TELEGRAM (/start, /pendientes, /resumen) ====================
+  // ==================== 2. COMANDOS, RESPUESTAS SOPORTE Y CHAT USUARIOS EN TELEGRAM ====================
   if (update.message?.text && update.message.chat?.id) {
     const chatId = String(update.message.chat.id);
-    const cmd = update.message.text.trim().toLowerCase();
+    const rawText = update.message.text.trim();
+    const cmd = rawText.toLowerCase();
+    const authorizedAdmin = await isAuthorizedAdminChat(chatId);
+
+    // 2A. Deep link de usuario desde la App: /start soporte_PASAJERO_<id> o /start soporte_CONDUCTOR_<id>
+    if (cmd.startsWith("/start soporte_")) {
+      const arg = rawText.slice("/start ".length).trim();
+      const match = arg.match(/^soporte_(PASAJERO|CONDUCTOR)_(.+)$/i);
+      if (match) {
+        const rol = match[1].toUpperCase() as "PASAJERO" | "CONDUCTOR";
+        const usuarioId = match[2].trim();
+        const state = await readLiveState();
+        if (!state.telegram_support_links) state.telegram_support_links = {};
+        state.telegram_support_links[chatId] = {
+          usuario_id: usuarioId,
+          rol,
+        };
+        await writeLiveState(state);
+        await telegramApi("sendMessage", {
+          chat_id: chatId,
+          text: [
+            `👋 <b>¡Hola! Estás conectado con Soporte Vekto Drive Nicaragua.</b>`,
+            ``,
+            `Escribe aquí tu consulta, problema o duda y nuestro equipo te responderá de inmediato (tanto aquí en Telegram como dentro de la App).`,
+          ].join("\n"),
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
+    }
 
     if (cmd.startsWith("/start") || cmd.startsWith("/id")) {
       let existingAdmin = await resolveAdminChatId();
@@ -323,20 +442,33 @@ export async function POST(req: NextRequest) {
         justBound = true;
       }
       const authorized = await isAuthorizedAdminChat(chatId);
+      if (!authorized) {
+        // Usuario normal (Pasajero/Conductor) que abrió el bot para soporte directo
+        await telegramApi("sendMessage", {
+          chat_id: chatId,
+          text: [
+            `👋 <b>Bienvenido a Soporte Vekto Drive Nicaragua</b>`,
+            ``,
+            `Escribe tu consulta o problema aquí mismo y un agente te responderá de inmediato.`,
+          ].join("\n"),
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
       await telegramApi("sendMessage", {
         chat_id: chatId,
         text: [
-          `⚡ <b>VEKTO DRIVE NICARAGUA — CENTRO DE ALERTAS ACTIVO</b>`,
+          `⚡ <b>VEKTO DRIVE NICARAGUA — CENTRO DE ALERTAS Y SOPORTE ACTIVO</b>`,
           ``,
           justBound
             ? `🎉 <b>¡Bot vinculado automáticamente a tu cuenta de Administrador!</b>`
-            : authorized
-            ? `✅ <b>Administrador autorizado</b>. Recibirás alertas en vivo de cada nuevo Pasajero y Conductor.`
-            : `ℹ️ Este bot ya está vinculado a otro administrador. Tu Chat ID: <code>${chatId}</code>`,
+            : `✅ <b>Administrador autorizado</b>. Recibirás alertas de registros, Récords de Policía y chats de soporte en vivo.`,
           ``,
           `<b>Comandos rápidos:</b>`,
           `• /pendientes — Revisar, aprobar o rechazar conductores (SLA 48h)`,
+          `• /soporte — Ver tickets de soporte abiertos`,
           `• /resumen — Ver estado en vivo de Granada y toda Nicaragua`,
+          `• <i>Haz Reply (Responder) a cualquier mensaje de soporte para contestar directo a la App.</i>`,
         ].join("\n"),
         parse_mode: "HTML",
       });
@@ -361,7 +493,174 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    if (!(await isAuthorizedAdminChat(chatId))) {
+    // 2B. Si NO es Admin -> es un Pasajero/Conductor escribiendo a Soporte desde Telegram (Telegram -> App + Admin)
+    if (!authorizedAdmin) {
+      const state = await readLiveState();
+      if (!state.telegram_support_links) state.telegram_support_links = {};
+      const link = state.telegram_support_links[chatId];
+      const userId = link?.usuario_id || `TG-${chatId}`;
+      const userRole: "PASAJERO" | "CONDUCTOR" = link?.rol || "PASAJERO";
+      const pax = state.pasajeros.find((p) => p.pasajero_id === userId);
+      const drv = state.conductores.find((c) => c.conductor_id === userId);
+      const userName = pax
+        ? `${pax.nombre} ${pax.apellido}`
+        : drv
+        ? drv.nombre_completo
+        : update.message.chat.first_name || update.message.chat.username || `Usuario TG ${chatId}`;
+      const userPhone = pax?.telefono_ni || drv?.telefono_ni || "";
+
+      // Buscar ticket abierto existente de este usuario o crear uno nuevo
+      let openTicket = state.alertas_soporte.find(
+        (t) =>
+          (link?.ticket_id && t.ticket_id === link.ticket_id && t.estado !== "RESUELTO") ||
+          (t.usuario_id === userId && t.estado !== "RESUELTO")
+      );
+      let createdMsg;
+      if (!openTicket) {
+        const res = executeVektoAction(
+          state,
+          "createSupportTicket",
+          {
+            usuario_id: userId,
+            rol: userRole,
+            categoria: "OTRO",
+            asunto: `Soporte vía Telegram (${userName})`,
+            mensaje: rawText,
+          },
+          ""
+        );
+        const created = res.data as {
+          ticket: typeof state.alertas_soporte[number];
+          primer_mensaje: typeof state.chat_soporte[number];
+        };
+        openTicket = created.ticket;
+        createdMsg = created.primer_mensaje;
+      } else {
+        const res = executeVektoAction(
+          state,
+          "sendSupportMessage",
+          {
+            ticket_id: openTicket.ticket_id,
+            mensaje: rawText,
+          },
+          ""
+        );
+        createdMsg = res.data as typeof state.chat_soporte[number];
+      }
+
+      state.telegram_support_links[chatId] = {
+        usuario_id: userId,
+        rol: userRole,
+        ticket_id: openTicket.ticket_id,
+      };
+      state.state_version = (state.state_version || 1) + 1;
+      await writeLiveState(state);
+
+      if (openTicket && createdMsg) {
+        await notifySupportMessageTelegram({
+          ticket: openTicket,
+          message: createdMsg,
+          userName,
+          userPhone,
+          source: "TELEGRAM",
+        });
+      }
+
+      await telegramApi("sendMessage", {
+        chat_id: chatId,
+        text: `✅ Mensaje recibido (Ticket <code>${openTicket.ticket_id}</code>). Nuestro equipo de soporte te responderá en breve.`,
+        parse_mode: "HTML",
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    // 2C. Si ES Admin y hace Reply a un mensaje de soporte o escribe /responder TKT-... <texto>
+    const replySourceText =
+      update.message.reply_to_message?.text || update.message.reply_to_message?.caption || "";
+    const replyTicketMatch = replySourceText.match(/TKT-[A-Z0-9-]+/i);
+    const cmdReplyMatch = rawText.match(/^\/responder\s+(TKT-[A-Z0-9-]+)\s+([\s\S]+)$/i);
+
+    if (replyTicketMatch || cmdReplyMatch) {
+      const ticketId = (cmdReplyMatch ? cmdReplyMatch[1] : replyTicketMatch![0]).toUpperCase();
+      const replyBody = cmdReplyMatch ? cmdReplyMatch[2].trim() : rawText;
+      if (replyBody) {
+        const state = await readLiveState();
+        const ticket = state.alertas_soporte.find((t) => t.ticket_id === ticketId);
+        if (!ticket) {
+          await telegramApi("sendMessage", {
+            chat_id: chatId,
+            text: `⚠️ No encontré el ticket <code>${ticketId}</code>.`,
+            parse_mode: "HTML",
+          });
+          return NextResponse.json({ ok: true });
+        }
+        const adminToken = getInternalAdminToken(state);
+        executeVektoAction(
+          state,
+          "sendSupportMessage",
+          { ticket_id: ticketId, mensaje: replyBody },
+          adminToken
+        );
+        // Notificar también en la bandeja de Avisos dentro de la App
+        if (!state.notificaciones) state.notificaciones = [];
+        state.notificaciones.unshift({
+          notificacion_id: `NOTIF-${Date.now().toString(36).toUpperCase()}`,
+          destinatario_rol: "USUARIO",
+          destinatario_id: ticket.usuario_id,
+          titulo: `💬 Respuesta de Soporte (${ticketId})`,
+          mensaje: replyBody,
+          tipo: "INFO",
+          leido_por: [],
+          creado_por: "Soporte Vekto (Telegram)",
+          creado_en: new Date().toISOString(),
+        });
+        state.state_version = (state.state_version || 1) + 1;
+        await writeLiveState(state);
+
+        // Si el usuario tiene chat vinculado en Telegram, reenviarle la respuesta también a su Telegram
+        const links = state.telegram_support_links || {};
+        const userChatId = Object.keys(links).find(
+          (cid) => links[cid]?.usuario_id === ticket.usuario_id
+        );
+        if (userChatId) {
+          await sendSupportReplyToTelegramUser(userChatId, ticketId, "Soporte Vekto", replyBody);
+        }
+
+        await telegramApi("sendMessage", {
+          chat_id: chatId,
+          text: `✅ Respuesta enviada a la App${userChatId ? " y al Telegram del usuario" : ""} (<code>${ticketId}</code>).`,
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
+    }
+
+    if (cmd.startsWith("/soporte")) {
+      const state = await readLiveState();
+      const openTickets = state.alertas_soporte.filter((t) => t.estado !== "RESUELTO");
+      if (openTickets.length === 0) {
+        await telegramApi("sendMessage", {
+          chat_id: chatId,
+          text: "✅ No hay tickets de soporte abiertos en este momento.",
+          parse_mode: "HTML",
+        });
+        return NextResponse.json({ ok: true });
+      }
+      const lines = openTickets.slice(0, 8).map((t) => {
+        const last = state.chat_soporte.filter((m) => m.ticket_id === t.ticket_id).slice(-1)[0];
+        return `• <code>${t.ticket_id}</code> [${t.rol}] ${t.asunto}\n  <i>${(last?.mensaje || "").slice(0, 80)}</i>`;
+      });
+      await telegramApi("sendMessage", {
+        chat_id: chatId,
+        text: [
+          `💬 <b>TICKETS DE SOPORTE ABIERTOS (${openTickets.length})</b>`,
+          ``,
+          ...lines,
+          ``,
+          `<i>Usa</i> <code>/responder TKT-... tu mensaje</code> <i>o haz Reply a una alerta para responder en vivo.</i>`,
+        ].join("\n"),
+        parse_mode: "HTML",
+      });
       return NextResponse.json({ ok: true });
     }
 

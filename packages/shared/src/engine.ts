@@ -134,6 +134,13 @@ function addBusinessDaysIso(businessDays: number): string {
   return date.toISOString();
 }
 
+function isPoliceRecordExpiredLock(drv: Driver): boolean {
+  if (!drv.record_policia_pendiente) return false;
+  if (drv.record_policia_estado === "APROBADO") return false;
+  if (!drv.record_policia_limite) return false;
+  return Date.now() > new Date(drv.record_policia_limite).getTime();
+}
+
 function issueSingleSession(
   state: SandboxDatabaseState,
   role: "PASAJERO" | "CONDUCTOR",
@@ -610,6 +617,7 @@ export function executeVektoAction(
         record_vencimiento: String(payload.record_vencimiento || ""),
         record_policia_pendiente: recordPendiente,
         record_policia_limite: recordLimite5Habiles,
+        record_policia_estado: recordPendiente ? "PENDIENTE" : "EN_REVISION",
         licencia_numero: String(payload.licencia_numero || "").toUpperCase(),
         licencia_categoria: String(payload.licencia_categoria || ""),
         licencia_vencimiento: String(payload.licencia_vencimiento || ""),
@@ -728,6 +736,14 @@ export function executeVektoAction(
       if (online) {
         if (drv.estado_verificacion !== "APROBADO") {
           throw new Error(`Tu cuenta está en estado ${drv.estado_verificacion}. Debes estar APROBADO.`);
+        }
+        if (isPoliceRecordExpiredLock(drv)) {
+          drv.online = false;
+          throw new Error(
+            drv.record_policia_estado === "EN_REVISION"
+              ? "⛔ Tu plazo de 5 días hábiles venció. Tu Récord de Policía está EN REVISIÓN; podrás conectarte en cuanto sea aprobado."
+              : "⛔ Tu plazo de 5 días hábiles venció. Sube tu Récord de Policía actualizado (máx. 3 meses de emisión) en tu Perfil y espera la aprobación para volver a conectarte."
+          );
         }
         const city = state.config.ciudades.find((c) => c.ciudad_id === drv.ciudad_id);
         const launchFree = city ? city.modo_lanzamiento_gratis : true;
@@ -880,6 +896,13 @@ export function executeVektoAction(
     case "submitOffer": {
       const viajeId = String(payload.viaje_id || "");
       const conductorId = String(payload.conductor_id || "");
+      const drvCheck = state.conductores.find((c) => c.conductor_id === conductorId);
+      if (drvCheck && isPoliceRecordExpiredLock(drvCheck)) {
+        drvCheck.online = false;
+        throw new Error(
+          "⛔ Plazo de 5 días hábiles vencido: sube tu Récord de Policía y espera su aprobación para aceptar viajes."
+        );
+      }
       const precio = Number(payload.precio_ofertado_nio);
       const eta = Number(payload.eta_minutos || 4);
       const ride = state.viajes.find((v) => v.viaje_id === viajeId);
@@ -1510,6 +1533,9 @@ export function executeVektoAction(
       drv.documentos_rechazados = [];
       drv.es_conductor_fundador = true;
       drv.exento_comision_hasta = new Date(Date.now() + 30 * 24 * 3600000).toISOString();
+      if (!drv.record_policia_pendiente && drv.record_policia_url) {
+        drv.record_policia_estado = "APROBADO";
+      }
       drv.motivo_decision = "Aprobado en 1 clic (<48h) · 30 días 0% comisión";
       drv.revisado_por = admin.email;
       drv.fecha_decision = now;
@@ -2314,6 +2340,13 @@ export function executeVektoAction(
         (g) => g.conductor_id === conductorId
       );
 
+      const policeLocked = isPoliceRecordExpiredLock(drv);
+      let forcedOffline = false;
+      if (policeLocked && drv.online) {
+        drv.online = false;
+        forcedOffline = true;
+      }
+
       return {
         data: {
           session_valid: true,
@@ -2321,7 +2354,8 @@ export function executeVektoAction(
           conductor: drv,
           vehiculos,
           wallet,
-          available_rides: availableRides,
+          police_record_locked: policeLocked,
+          available_rides: policeLocked ? [] : availableRides,
           pending_offers: pendingOffers,
           active_ride: activeRide,
           active_ride_passenger: activeRidePassenger
@@ -2338,7 +2372,7 @@ export function executeVektoAction(
           expenses: expenses.slice(0, 50),
           notifications: getUserNotifications(state, "CONDUCTOR", conductorId),
         },
-        mutated: expiredAny,
+        mutated: expiredAny || forcedOffline,
       };
     }
 
@@ -2388,9 +2422,78 @@ export function executeVektoAction(
         }
       }
       drv.record_policia_url = recordUrl;
+      if (fechaEmision) drv.record_policia_emision = fechaEmision;
       if (recordVenc) drv.record_vencimiento = recordVenc;
+      // Queda en revisión hasta que el Administrador lo apruebe (si el plazo de 5 días ya venció, sigue bloqueado hasta aprobación)
+      drv.record_policia_pendiente = true;
+      drv.record_policia_estado = "EN_REVISION";
+      if (!state.notificaciones) state.notificaciones = [];
+      state.notificaciones.unshift({
+        notificacion_id: genId("NOTIF"),
+        destinatario_rol: "USUARIO",
+        destinatario_id: conductorId,
+        titulo: "📋 Récord de Policía enviado a revisión",
+        mensaje:
+          "Recibimos tu Récord de Policía actualizado. Nuestro equipo lo revisará a la brevedad y te notificaremos en cuanto quede aprobado.",
+        tipo: "DOCUMENTO",
+        leido_por: [],
+        creado_por: "Sistema Vekto Drive",
+        creado_en: now,
+      });
+      return { data: drv, mutated: true };
+    }
+
+    case "approveDriverPoliceRecord": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "VALIDADOR"]);
+      const conductorId = String(payload.conductor_id || "");
+      const drv = state.conductores.find((d) => d.conductor_id === conductorId);
+      if (!drv) throw new Error("Conductor no encontrado.");
       drv.record_policia_pendiente = false;
+      drv.record_policia_estado = "APROBADO";
       drv.record_policia_limite = "";
+      if (!state.notificaciones) state.notificaciones = [];
+      state.notificaciones.unshift({
+        notificacion_id: genId("NOTIF"),
+        destinatario_rol: "USUARIO",
+        destinatario_id: conductorId,
+        titulo: "✅ Récord de Policía Aprobado",
+        mensaje:
+          "Tu Récord de Policía fue verificado y aprobado. Tu cuenta está 100% habilitada para conectarte y realizar viajes.",
+        tipo: "DOCUMENTO",
+        leido_por: [],
+        creado_por: admin.nombre,
+        creado_en: now,
+      });
+      pushAuditLog(state, admin, "APROBAR_RECORD_POLICIA", "Conductores", conductorId, {});
+      return { data: drv, mutated: true };
+    }
+
+    case "rejectDriverPoliceRecord": {
+      const admin = requireAdmin(token, ["SUPERADMIN", "VALIDADOR"]);
+      const conductorId = String(payload.conductor_id || "");
+      const motivo = String(
+        payload.motivo || "Foto borrosa o Récord de Policía con más de 3 meses de emisión."
+      );
+      const drv = state.conductores.find((d) => d.conductor_id === conductorId);
+      if (!drv) throw new Error("Conductor no encontrado.");
+      drv.record_policia_pendiente = true;
+      drv.record_policia_estado = "RECHAZADO";
+      if (isPoliceRecordExpiredLock(drv)) {
+        drv.online = false;
+      }
+      if (!state.notificaciones) state.notificaciones = [];
+      state.notificaciones.unshift({
+        notificacion_id: genId("NOTIF"),
+        destinatario_rol: "USUARIO",
+        destinatario_id: conductorId,
+        titulo: "⚠️ Récord de Policía observado — Sube una nueva foto",
+        mensaje: `Motivo: ${motivo}. Sube tu Récord actualizado (máx. 3 meses de emisión) desde tu Perfil.`,
+        tipo: "ALERTA",
+        leido_por: [],
+        creado_por: admin.nombre,
+        creado_en: now,
+      });
+      pushAuditLog(state, admin, "RECHAZAR_RECORD_POLICIA", "Conductores", conductorId, { motivo });
       return { data: drv, mutated: true };
     }
 

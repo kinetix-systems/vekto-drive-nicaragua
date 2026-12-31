@@ -11,12 +11,17 @@ import {
   type Driver,
   type Passenger,
   type SandboxDatabaseState,
+  type SupportChatMessage,
+  type SupportTicket,
   type Vehicle,
 } from "@vekto/shared";
 import {
   isTelegramConfigured,
   notifyNewDriverTelegram,
   notifyNewPassengerTelegram,
+  notifyPoliceRecordUploadedTelegram,
+  notifySupportMessageTelegram,
+  sendSupportReplyToTelegramUser,
 } from "@/lib/telegram";
 
 export const runtime = "nodejs";
@@ -302,6 +307,76 @@ export async function POST(req: NextRequest) {
           after(async () => {
             await notifyNewDriverTelegram(newDriver, newVehicle);
           });
+        }
+      } else if (action === "uploadDriverPoliceRecord") {
+        const updatedDrv = data as Driver;
+        if (updatedDrv?.conductor_id) {
+          after(async () => {
+            await notifyPoliceRecordUploadedTelegram(updatedDrv);
+          });
+        }
+      } else if (action === "createSupportTicket") {
+        const res = data as { ticket?: SupportTicket; primer_mensaje?: SupportChatMessage | null };
+        if (res?.ticket && res?.primer_mensaje) {
+          const pax = state.pasajeros.find((p) => p.pasajero_id === res.ticket?.usuario_id);
+          const drv = state.conductores.find((c) => c.conductor_id === res.ticket?.usuario_id);
+          const userName = pax
+            ? `${pax.nombre} ${pax.apellido}`
+            : drv
+            ? drv.nombre_completo
+            : res.ticket.usuario_id;
+          const userPhone = pax?.telefono_ni || drv?.telefono_ni || "";
+          const tktCopy = structuredClone(res.ticket);
+          const msgCopy = structuredClone(res.primer_mensaje);
+          after(async () => {
+            await notifySupportMessageTelegram({
+              ticket: tktCopy,
+              message: msgCopy,
+              userName,
+              userPhone,
+              source: "APP",
+            });
+          });
+        }
+      } else if (action === "sendSupportMessage") {
+        const sentMsg = data as SupportChatMessage;
+        const ticket = state.alertas_soporte.find((t) => t.ticket_id === sentMsg?.ticket_id);
+        if (sentMsg && ticket) {
+          if (sentMsg.remitente === "USUARIO") {
+            const pax = state.pasajeros.find((p) => p.pasajero_id === ticket.usuario_id);
+            const drv = state.conductores.find((c) => c.conductor_id === ticket.usuario_id);
+            const userName = pax
+              ? `${pax.nombre} ${pax.apellido}`
+              : drv
+              ? drv.nombre_completo
+              : ticket.usuario_id;
+            const userPhone = pax?.telefono_ni || drv?.telefono_ni || "";
+            const tktCopy = structuredClone(ticket);
+            const msgCopy = structuredClone(sentMsg);
+            after(async () => {
+              await notifySupportMessageTelegram({
+                ticket: tktCopy,
+                message: msgCopy,
+                userName,
+                userPhone,
+                source: "APP",
+              });
+            });
+          } else if (sentMsg.remitente === "ADMIN") {
+            // Si el usuario tiene chat vinculado en Telegram, reenviarle la respuesta del Admin
+            const links = state.telegram_support_links || {};
+            const matchedChatId = Object.keys(links).find(
+              (cid) => links[cid]?.usuario_id === ticket.usuario_id
+            );
+            if (matchedChatId) {
+              const adminName = sentMsg.admin_nombre || "Soporte Vekto";
+              const msgText = sentMsg.mensaje;
+              const tktId = ticket.ticket_id;
+              after(async () => {
+                await sendSupportReplyToTelegramUser(matchedChatId, tktId, adminName, msgText);
+              });
+            }
+          }
         }
       }
     }

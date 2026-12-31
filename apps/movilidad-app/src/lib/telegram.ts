@@ -4,8 +4,9 @@
 // ============================================================================
 
 import { get, put } from "@vercel/blob";
-import type { Driver, Passenger, Vehicle } from "@vekto/shared";
+import type { Driver, Passenger, SupportChatMessage, SupportTicket, Vehicle } from "@vekto/shared";
 
+export const TELEGRAM_BOT_USERNAME = "VektoDrive_bot";
 const ADMIN_PANEL_URL = "https://vekto-drive-app.vercel.app/admin";
 const GOOGLE_SHEET_URL =
   "https://docs.google.com/spreadsheets/d/1A0LlHMWMaSnepJ7o4Zbobt5uSA_IfhrQlpYUdyMm9ms/edit";
@@ -232,5 +233,137 @@ export async function notifyNewDriverTelegram(
     parse_mode: "HTML",
     reply_markup,
   });
+  return res.ok;
+}
+
+/**
+ * Envía al Admin en Telegram cada ticket o mensaje de Soporte en vivo (App -> Telegram).
+ * El Admin puede hacer "Responder (Reply)" directo a este mensaje para contestar a la App.
+ */
+export async function notifySupportMessageTelegram(params: {
+  ticket: SupportTicket;
+  message: SupportChatMessage;
+  userName: string;
+  userPhone: string;
+  source?: "APP" | "TELEGRAM";
+}): Promise<boolean> {
+  const { token } = getTelegramConfig();
+  const chatId = await resolveAdminChatId();
+  if (!token || !chatId) return false;
+
+  const { ticket, message, userName, userPhone, source = "APP" } = params;
+  const isSos = ticket.categoria === "SOS" || ticket.prioridad === "CRITICA";
+  const badge = isSos ? "🚨 <b>ALERTA SOS / SOPORTE CRÍTICO</b>" : "💬 <b>SOPORTE EN VIVO — VEKTO DRIVE</b>";
+
+  const text = [
+    badge,
+    ``,
+    `🎫 <b>Ticket:</b> <code>${escapeHtml(ticket.ticket_id)}</code>`,
+    `👤 <b>Usuario:</b> ${escapeHtml(userName)} (${escapeHtml(ticket.rol)})`,
+    userPhone ? `📱 <b>Celular:</b> <code>${escapeHtml(userPhone)}</code>` : null,
+    `🏷️ <b>Categoría:</b> ${escapeHtml(ticket.categoria)} · <b>Origen:</b> ${source === "TELEGRAM" ? "Telegram Bot" : "App Vekto"}`,
+    `📌 <b>Asunto:</b> ${escapeHtml(ticket.asunto)}`,
+    ``,
+    `✉️ <b>Mensaje:</b>`,
+    `${escapeHtml(message.mensaje)}`,
+    ``,
+    `↩️ <i>Responde (Reply) a este mensaje para contestar directo al usuario en la App y Telegram.</i>`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const res = await telegramApi("sendMessage", {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "✅ Marcar Resuelto", callback_data: `tkt:resolve:${ticket.ticket_id}` },
+          { text: "🌐 Abrir en Admin", url: ADMIN_PANEL_URL },
+        ],
+      ],
+    },
+  });
+
+  if (message.adjunto_url && (message.adjunto_url.startsWith("data:image/") || message.adjunto_url.startsWith("http"))) {
+    await sendTelegramPhotoFromDataUrl(
+      chatId,
+      message.adjunto_url,
+      `📎 Adjunto de <b>${escapeHtml(userName)}</b> • <code>${escapeHtml(ticket.ticket_id)}</code>`
+    );
+  }
+
+  return res.ok;
+}
+
+/**
+ * Envía una respuesta del Admin directamente al chat de Telegram del usuario (si abrió el bot).
+ */
+export async function sendSupportReplyToTelegramUser(
+  userChatId: string,
+  ticketId: string,
+  adminName: string,
+  replyText: string
+): Promise<boolean> {
+  if (!userChatId) return false;
+  const res = await telegramApi("sendMessage", {
+    chat_id: userChatId,
+    text: [
+      `💬 <b>Soporte Vekto Drive (${escapeHtml(adminName)})</b>`,
+      `🎫 <code>${escapeHtml(ticketId)}</code>`,
+      ``,
+      `${escapeHtml(replyText)}`,
+      ``,
+      `<i>Puedes responder aquí mismo o desde el Chat de Soporte en la App.</i>`,
+    ].join("\n"),
+    parse_mode: "HTML",
+  });
+  return res.ok;
+}
+
+/**
+ * Notifica al Admin en Telegram cuando un conductor sube su Récord de Policía (plazo 5 días hábiles)
+ * con foto real + botones de Aprobar / Rechazar en 1 clic.
+ */
+export async function notifyPoliceRecordUploadedTelegram(driver: Driver): Promise<boolean> {
+  const { token } = getTelegramConfig();
+  const chatId = await resolveAdminChatId();
+  if (!token || !chatId) return false;
+
+  const text = [
+    `🛡️ <b>RÉCORD DE POLICÍA SUBIDO — REQUIERE APROBACIÓN</b>`,
+    ``,
+    `👤 <b>Conductor:</b> ${escapeHtml(driver.nombre_completo)}`,
+    `📱 <b>Celular:</b> <code>${escapeHtml(driver.telefono_ni)}</code>`,
+    `📍 <b>Ciudad:</b> ${escapeHtml(driver.ciudad_id)}`,
+    `📅 <b>Emisión declarada:</b> ${escapeHtml(driver.record_policia_emision || "No indicada")}`,
+    `⏳ <b>Límite 5 días hábiles:</b> ${escapeHtml(driver.record_policia_limite?.slice(0, 10) || "Pendiente")}`,
+    `🆔 <b>ID:</b> <code>${escapeHtml(driver.conductor_id)}</code>`,
+  ].join("\n");
+
+  const res = await telegramApi("sendMessage", {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "✅ Aprobar Récord (Habilitar)", callback_data: `rec:approve:${driver.conductor_id}` },
+          { text: "❌ Rechazar", callback_data: `rec:reject:${driver.conductor_id}` },
+        ],
+        [{ text: "🌐 Abrir Panel Admin", url: ADMIN_PANEL_URL }],
+      ],
+    },
+  });
+
+  if (driver.record_policia_url && (driver.record_policia_url.startsWith("data:image/") || driver.record_policia_url.startsWith("http"))) {
+    await sendTelegramPhotoFromDataUrl(
+      chatId,
+      driver.record_policia_url,
+      `🛡️ Récord de Policía — <b>${escapeHtml(driver.nombre_completo)}</b> (<code>${escapeHtml(driver.conductor_id)}</code>)`
+    );
+  }
+
   return res.ok;
 }
