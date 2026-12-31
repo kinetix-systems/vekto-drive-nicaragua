@@ -92,22 +92,39 @@ export function RatingModal({
           )}
         </div>
 
-        {/* 1-5 Estrellas */}
-        <div className="flex items-center justify-center gap-2">
-          {[1, 2, 3, 4, 5].map((n) => (
+        {/* Calificación 0 a 5 Estrellas (estilo inDrive) */}
+        <div className="space-y-2 text-center">
+          <div className="flex items-center justify-center gap-1.5">
             <button
-              key={n}
               type="button"
-              onClick={() => setStars(n)}
-              className="p-1.5 cursor-pointer transition hover:scale-110"
+              onClick={() => setStars(0)}
+              className={`h-9 px-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${
+                stars === 0
+                  ? "bg-red-500/20 border-red-400 text-red-300"
+                  : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
+              }`}
+              title="0 estrellas"
             >
-              <Star
-                className={`h-9 w-9 ${
-                  n <= stars ? "text-amber-400 fill-amber-400" : "text-slate-600"
-                }`}
-              />
+              0 ★
             </button>
-          ))}
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setStars(n)}
+                className="p-1.5 cursor-pointer transition hover:scale-110"
+              >
+                <Star
+                  className={`h-9 w-9 ${
+                    n <= stars ? "text-amber-400 fill-amber-400" : "text-slate-600"
+                  }`}
+                />
+              </button>
+            ))}
+          </div>
+          <div className="text-xs font-extrabold text-amber-400 tabular-nums">
+            Calificación seleccionada: {stars}.0 / 5.0 ★
+          </div>
         </div>
 
         {/* Etiquetas rápidas */}

@@ -148,7 +148,8 @@ export function DriverRadarExperience({
   useEffect(() => {
     refreshRadar();
     const unsub = subscribeSandboxSync(() => refreshRadar());
-    const poll = setInterval(() => refreshRadar(), 5000);
+    // Polling ágil de 2.5s para que los conductores vean solicitudes y respuestas al instante
+    const poll = setInterval(() => refreshRadar(), 2500);
     return () => {
       unsub();
       clearInterval(poll);
@@ -179,16 +180,16 @@ export function DriverRadarExperience({
   async function handleOffer(ride: Ride, addNio: number) {
     setOnlineError("");
     try {
-      await repo.submitOffer({
+      const createdOffer = await repo.submitOffer({
         viaje_id: ride.viaje_id,
         conductor_id: driver.conductor_id,
         precio_ofertado_nio: ride.oferta_pasajero_nio + addNio,
         eta_minutos: etaPick,
       });
+      setPendingOffers((prev) => [createdOffer, ...prev.filter((o) => o.oferta_id !== createdOffer.oferta_id)]);
       if (typeof navigator !== "undefined" && "vibrate" in navigator) {
         navigator.vibrate(60);
       }
-      await refreshRadar();
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : "Error enviando oferta");
     }
@@ -196,11 +197,12 @@ export function DriverRadarExperience({
 
   async function handleCancelPendingOffer(ofertaId: string) {
     setOnlineError("");
+    setPendingOffers((prev) => prev.filter((o) => o.oferta_id !== ofertaId));
     try {
       await repo.cancelOffer(ofertaId, driver.conductor_id);
-      await refreshRadar();
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : "No se pudo cancelar la oferta");
+      refreshRadar();
     }
   }
 
@@ -566,16 +568,27 @@ export function DriverRadarExperience({
               <MapPin className="h-4 w-4 text-[#059669] shrink-0 mt-0.5" />
               <div>
                 <div className="text-[10px] uppercase text-[#059669] font-extrabold">
-                  Punto de Recogida (Referencia)
+                  A · Punto de Recogida (Referencia)
                 </div>
                 <div className="font-bold">{activeRide.origen_referencia}</div>
               </div>
             </div>
+            {activeRide.paradas && activeRide.paradas.length > 0 && activeRide.paradas.map((st, idx) => (
+              <div key={idx} className="flex items-start gap-2">
+                <MapPin className="h-4 w-4 text-[#F59E0B] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-[10px] uppercase text-[#F59E0B] font-extrabold">
+                    Parada Intermedia {idx + 1}
+                  </div>
+                  <div className="font-bold">{st.direccion}</div>
+                </div>
+              </div>
+            ))}
             <div className="flex items-start gap-2">
               <MapPin className="h-4 w-4 text-[#0EA5E9] shrink-0 mt-0.5" />
               <div>
                 <div className="text-[10px] uppercase text-[#0EA5E9] font-extrabold">
-                  Destino Final
+                  B · Destino Final
                 </div>
                 <div className="font-bold">{activeRide.destino_direccion}</div>
                 {activeRide.destino_referencia && (
@@ -744,7 +757,14 @@ export function DriverRadarExperience({
               Radar activo en {city.nombre_ciudad}. Esperando nuevas solicitudes de pasajeros...
             </div>
           ) : (
-            visibleFeed.map((req) => (
+            visibleFeed.map((req) => {
+              const reqLeftSec = Math.max(
+                0,
+                180 - Math.floor((nowTick - new Date(req.creado_en).getTime()) / 1000)
+              );
+              const mm = Math.floor(reqLeftSec / 60);
+              const ss = String(reqLeftSec % 60).padStart(2, "0");
+              return (
               <div
                 key={req.viaje_id}
                 className="rounded-3xl border p-4 space-y-3 shadow-sm"
@@ -752,12 +772,29 @@ export function DriverRadarExperience({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#0B1120] text-[#B4F000] text-[10px] font-display font-extrabold">
-                      {req.tipo_servicio} • {req.distancia_km} km viaje
-                    </span>
-                    <div className="text-xs font-bold mt-1" style={{ color: textSecondary }}>
-                      {req.pasajero?.nombre || "Pasajero"} (⭐ {req.pasajero?.calificacion_promedio || 5}) • a{" "}
-                      {req.distancia_al_pasajero_km} km
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#0B1120] text-[#B4F000] text-[10px] font-display font-extrabold">
+                        {req.tipo_servicio} • {req.distancia_km} km
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                          reqLeftSec <= 30
+                            ? "bg-red-500/15 text-[#EF4444]"
+                            : "bg-sky-500/15 text-[#0EA5E9]"
+                        }`}
+                      >
+                        ⏱️ {mm}:{ss}
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold mt-1.5 flex flex-wrap items-center gap-1.5" style={{ color: textSecondary }}>
+                      <span style={{ color: textPrimary }}>{req.pasajero?.nombre || "Pasajero"}</span>
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-[#F59E0B] font-extrabold tabular-nums">
+                        ★ {Number(req.pasajero?.calificacion_promedio ?? 5).toFixed(1)}
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        ({req.pasajero?.total_viajes ?? 0} viajes)
+                      </span>
+                      <span>• a {req.distancia_al_pasajero_km} km</span>
                     </div>
                   </div>
                   <div className="text-right">
@@ -767,8 +804,8 @@ export function DriverRadarExperience({
                     >
                       {formatCordobas(req.oferta_pasajero_nio)}
                     </div>
-                    <div className="text-[10px] tabular-nums" style={{ color: textSecondary }}>
-                      Sugerida {formatCordobas(req.tarifa_sugerida_nio)}
+                    <div className="text-[10px] font-bold text-[#059669]">
+                      💵 Efectivo
                     </div>
                   </div>
                 </div>
@@ -778,10 +815,15 @@ export function DriverRadarExperience({
                   style={{ backgroundColor: subSurface, borderColor }}
                 >
                   <div>
-                    <strong className="text-[#059669]">Recoger:</strong> {req.origen_referencia}
+                    <strong className="text-[#059669]">A · Recoger:</strong> {req.origen_referencia}
                   </div>
+                  {req.paradas && req.paradas.length > 0 && req.paradas.map((st, idx) => (
+                    <div key={idx}>
+                      <strong className="text-[#F59E0B]">Parada {idx + 1}:</strong> {st.direccion}
+                    </div>
+                  ))}
                   <div>
-                    <strong className="text-[#0EA5E9]">Destino:</strong> {req.destino_direccion}
+                    <strong className="text-[#0EA5E9]">B · Destino:</strong> {req.destino_direccion}
                   </div>
                 </div>
 
@@ -817,7 +859,8 @@ export function DriverRadarExperience({
                   ))}
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

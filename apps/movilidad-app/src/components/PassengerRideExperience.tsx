@@ -534,12 +534,37 @@ export function PassengerRideExperience({
   useEffect(() => {
     refreshRideState();
     const unsub = subscribeSandboxSync(() => refreshRideState());
-    const poll = setInterval(() => refreshRideState(), 5000);
+    // Polling rápido de 2s cuando hay viaje/búsqueda activa para respuesta inmediata
+    const pollMs = activeRideId ? 2000 : 8000;
+    const poll = setInterval(() => refreshRideState(), pollMs);
     return () => {
       unsub();
       clearInterval(poll);
     };
-  }, [refreshRideState]);
+  }, [refreshRideState, activeRideId]);
+
+  // Auto-expirar solicitud de pasajero si supera el tiempo de espera (3 minutos) sin ser aceptada
+  const REQUEST_WAIT_SECONDS = 180;
+  const expiredRideTriggeredRef = useRef<string | null>(null);
+  useEffect(() => {
+    const r = rideDetail?.viaje;
+    if (!r || r.estado !== "BUSCANDO") return;
+    const elapsedSec = Math.floor((nowTick - new Date(r.creado_en).getTime()) / 1000);
+    if (elapsedSec >= REQUEST_WAIT_SECONDS && expiredRideTriggeredRef.current !== r.viaje_id) {
+      expiredRideTriggeredRef.current = r.viaje_id;
+      setActiveRideId(null);
+      setRideDetail(null);
+      setActionError("Tu solicitud expiró tras 3 minutos sin respuesta. Podés volver a pedirla ahora.");
+      repo
+        .cancelRide({
+          viaje_id: r.viaje_id,
+          actor_rol: "PASAJERO",
+          actor_id: passenger.pasajero_id,
+          motivo: "Tiempo de espera de solicitud agotado (3 min)",
+        })
+        .catch(() => {});
+    }
+  }, [nowTick, rideDetail?.viaje, passenger.pasajero_id, repo]);
 
   async function handleRequestRide() {
     setActionError("");
@@ -549,7 +574,7 @@ export function PassengerRideExperience({
     }
     setSubmitting(true);
     try {
-      const ride = await repo.createRide({
+      const createdRide = await repo.createRide({
         pasajero_id: passenger.pasajero_id,
         ciudad_id: city.ciudad_id,
         tipo_servicio: serviceType,
@@ -575,8 +600,14 @@ export function PassengerRideExperience({
         metodo_pago: paymentMethod,
         notas_pasajero: notes,
       });
-      setActiveRideId(ride.viaje_id);
-      await refreshRideState();
+      // Actualización inmediata en UI sin esperar 3 consultas extra
+      setActiveRideId(createdRide.viaje_id);
+      setRideDetail({
+        viaje: createdRide,
+        ofertas: [],
+        conductor: null,
+        vehiculo: null,
+      });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "No se pudo solicitar el viaje");
     } finally {
@@ -618,28 +649,28 @@ export function PassengerRideExperience({
       label: "VEKTO MOTO",
       enabled: g.feature_moto,
       icon: <Bike className="h-5 w-5" />,
-      rateLabel: `C$${city.precio_km_moto_nio}/km`,
+      rateLabel: "Ágil y rápido",
     },
     {
       id: "CARRO",
       label: "VEKTO AUTO",
       enabled: g.feature_carro,
       icon: <Car className="h-5 w-5" />,
-      rateLabel: `C$${city.precio_km_carro_nio}/km`,
+      rateLabel: "Cómodo 4 pas.",
     },
     {
       id: "CARRO_AC",
       label: "AUTO A/C",
       enabled: g.feature_carro_ac,
       icon: <Wind className="h-5 w-5" />,
-      rateLabel: `+C$${city.recargo_carro_ac_nio} A/C`,
+      rateLabel: "Climatizado",
     },
     {
       id: "ENVIO_MOTO",
       label: "VEKTO ENVÍOS",
       enabled: g.feature_envios,
       icon: <Package className="h-5 w-5" />,
-      rateLabel: `C$${city.precio_km_envio_moto_nio}/km`,
+      rateLabel: "Mandados",
     },
   ];
   const serviceOptions = allServiceOptions.filter((s) => s.enabled);
@@ -1276,7 +1307,9 @@ export function PassengerRideExperience({
               style={{ backgroundColor: subSurface, borderColor }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-bold tabular-nums">{selectedFare.desglose_texto}</span>
+                <span className="font-bold tabular-nums">
+                  Estimado: {routeKm.toFixed(1)} km • ~{routeMin} min · Sugerido {formatCordobas(selectedFare.tarifa_sugerida_nio)}
+                </span>
                 <span className="text-[11px] tabular-nums" style={{ color: textSecondary }}>
                   Ref: {formatUsdRef(offerNio, g.tasa_cambio_usd_nio)}
                 </span>
@@ -1348,11 +1381,10 @@ export function PassengerRideExperience({
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                   style={{ backgroundColor: cardBg, borderColor, color: textPrimary }}
-                  className="min-h-[44px] border rounded-xl px-3 text-xs font-medium"
+                  className="min-h-[44px] border rounded-xl px-3 text-xs font-semibold"
                 >
                   <option value="EFECTIVO_NIO">💵 Efectivo Córdobas (C$)</option>
                   <option value="EFECTIVO_USD">💵 Efectivo Dólares (USD)</option>
-                  <option value="TRANSFERENCIA">🏦 Transferencia Local</option>
                 </select>
                 <input
                   type="text"
@@ -1420,44 +1452,70 @@ export function PassengerRideExperience({
               </div>
             </div>
 
-            {/* ESTADO BUSCANDO: OFERTAS EN VIVO CON RECHAZAR + CONTADOR TABULAR */}
-            {ride.estado === "BUSCANDO" && (
+            {/* ESTADO BUSCANDO: TEMPORIZADOR DE ESPERA + OFERTAS EN VIVO CON ESTRELLAS Y VIAJES */}
+            {ride.estado === "BUSCANDO" && (() => {
+              const reqLeftSec = Math.max(
+                0,
+                REQUEST_WAIT_SECONDS - Math.floor((nowTick - new Date(ride.creado_en).getTime()) / 1000)
+              );
+              const mm = Math.floor(reqLeftSec / 60);
+              const ss = String(reqLeftSec % 60).padStart(2, "0");
+              const pct = Math.max(0, Math.min(100, (reqLeftSec / REQUEST_WAIT_SECONDS) * 100));
+              return (
               <div className="space-y-3">
                 <div
-                  className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2"
+                  className="p-3.5 rounded-2xl border space-y-2.5"
                   style={{ backgroundColor: subSurface, borderColor }}
                 >
-                  <div>
-                    <div className="text-xs font-extrabold">
-                      Buscando conductores en {city.nombre_ciudad}...
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold flex items-center gap-1.5">
+                        Buscando conductores en {city.nombre_ciudad}...
+                      </div>
+                      <div className="text-[11px] tabular-nums" style={{ color: textSecondary }}>
+                        Tu oferta:{" "}
+                        <strong style={{ color: priceColor }}>
+                          {formatCordobas(ride.oferta_pasajero_nio)}
+                        </strong>{" "}
+                        • ⏱️ Expira en{" "}
+                        <strong className={reqLeftSec <= 30 ? "text-[#EF4444]" : "text-[#0EA5E9]"}>
+                          {mm}:{ss}
+                        </strong>
+                      </div>
                     </div>
-                    <div className="text-[11px] tabular-nums" style={{ color: textSecondary }}>
-                      Tu oferta actual:{" "}
-                      <strong style={{ color: priceColor }}>
-                        {formatCordobas(ride.oferta_pasajero_nio)}
-                      </strong>
-                    </div>
-                  </div>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await repo.updatePassengerOffer(ride.viaje_id, ride.oferta_pasajero_nio + 10);
-                        await refreshRideState();
-                      }}
-                      className="px-3 py-2 rounded-xl bg-[#0B1120] text-[#B4F000] text-xs font-extrabold cursor-pointer"
-                    >
-                      +C$10
-                    </button>
-                    {repo.mode === "SANDBOX" && (
+                    <div className="flex gap-1.5">
                       <button
                         type="button"
-                        onClick={handleSimulateDriverOffer}
-                        className="px-3 py-2 rounded-xl bg-[#059669]/15 border border-[#059669]/40 text-[#059669] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                        onClick={async () => {
+                          const nextVal = ride.oferta_pasajero_nio + 10;
+                          setRideDetail((prev) =>
+                            prev ? { ...prev, viaje: { ...prev.viaje, oferta_pasajero_nio: nextVal, precio_final_nio: nextVal } } : prev
+                          );
+                          await repo.updatePassengerOffer(ride.viaje_id, nextVal);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#0B1120] text-[#B4F000] text-xs font-extrabold cursor-pointer"
                       >
-                        <Sparkles className="h-3.5 w-3.5" /> Simular Oferta
+                        +C$10
                       </button>
-                    )}
+                      {repo.mode === "SANDBOX" && (
+                        <button
+                          type="button"
+                          onClick={handleSimulateDriverOffer}
+                          className="px-3 py-2 rounded-xl bg-[#059669]/15 border border-[#059669]/40 text-[#059669] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" /> Simular Oferta
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-500/20 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-1000"
+                      style={{
+                        width: `${pct}%`,
+                        backgroundColor: reqLeftSec <= 30 ? "#EF4444" : "#059669",
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -1482,17 +1540,20 @@ export function PassengerRideExperience({
                               <div className="text-sm font-display font-extrabold">
                                 {o.conductor?.nombre_completo || "Conductor Verificado"}
                               </div>
-                              <div className="text-xs flex items-center gap-2" style={{ color: textSecondary }}>
-                                <span className="flex items-center gap-0.5 text-[#F59E0B] font-bold">
-                                  <Star className="h-3.5 w-3.5 fill-[#F59E0B]" />
-                                  {o.conductor?.calificacion_promedio || 5}
+                              <div className="text-xs flex flex-wrap items-center gap-1.5 mt-0.5" style={{ color: textSecondary }}>
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-[#F59E0B] font-extrabold tabular-nums">
+                                  <Star className="h-3 w-3 fill-[#F59E0B]" />
+                                  {(o.conductor?.calificacion_promedio ?? 5).toFixed(1)}
+                                </span>
+                                <span className="font-bold tabular-nums">
+                                  ({o.conductor?.total_viajes ?? 0} viajes)
                                 </span>
                                 <span>
                                   • {o.vehiculo?.marca} {o.vehiculo?.modelo} ({o.vehiculo?.placa})
                                 </span>
                               </div>
-                              <div className="text-[11px] font-bold text-[#059669] mt-0.5 tabular-nums">
-                                Llega en ~{o.eta_minutos} min • Expira en {secsLeft}s
+                              <div className="text-[11px] font-bold text-[#059669] mt-1 tabular-nums">
+                                Llega en ~{o.eta_minutos} min • Oferta expira en {secsLeft}s
                               </div>
                             </div>
                             <div
@@ -1509,8 +1570,18 @@ export function PassengerRideExperience({
                               onClick={async () => {
                                 setActionError("");
                                 try {
-                                  await repo.acceptOffer(o.oferta_id);
-                                  await refreshRideState();
+                                  const accepted = await repo.acceptOffer(o.oferta_id);
+                                  setRideDetail((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          viaje: accepted,
+                                          ofertas: [],
+                                          conductor: o.conductor || prev.conductor,
+                                          vehiculo: o.vehiculo || prev.vehiculo,
+                                        }
+                                      : prev
+                                  );
                                 } catch (err) {
                                   setActionError(
                                     err instanceof Error ? err.message : "Error aceptando oferta"
@@ -1524,8 +1595,12 @@ export function PassengerRideExperience({
                             <button
                               type="button"
                               onClick={async () => {
+                                setRideDetail((prev) =>
+                                  prev
+                                    ? { ...prev, ofertas: prev.ofertas.filter((x) => x.oferta_id !== o.oferta_id) }
+                                    : prev
+                                );
                                 await repo.rejectOffer(o.oferta_id);
-                                await refreshRideState();
                               }}
                               className="min-h-[46px] rounded-xl bg-[#FEF2F2] border border-[#EF4444]/40 text-[#EF4444] font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
                             >
@@ -1538,11 +1613,12 @@ export function PassengerRideExperience({
                   </div>
                 ) : (
                   <div className="text-center text-xs py-3" style={{ color: textSecondary }}>
-                    Esperando ofertas de conductores...
+                    Esperando ofertas de conductores cercanos...
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* ESTADOS ASIGNADO / CONDUCTOR_LLEGO / EN_CURSO */}
             {ride.estado !== "BUSCANDO" && rideDetail?.conductor && (
@@ -1555,9 +1631,17 @@ export function PassengerRideExperience({
                     <div className="text-sm font-display font-extrabold">
                       {rideDetail.conductor.nombre_completo}
                     </div>
-                    <div className="text-xs" style={{ color: textSecondary }}>
-                      ⭐ {rideDetail.conductor.calificacion_promedio} • {rideDetail.vehiculo?.marca}{" "}
-                      {rideDetail.vehiculo?.modelo} ({rideDetail.vehiculo?.color})
+                    <div className="text-xs flex flex-wrap items-center gap-1.5 mt-0.5" style={{ color: textSecondary }}>
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-[#F59E0B] font-extrabold tabular-nums">
+                        <Star className="h-3 w-3 fill-[#F59E0B]" />
+                        {Number(rideDetail.conductor.calificacion_promedio || 5).toFixed(1)}
+                      </span>
+                      <span className="font-bold tabular-nums">
+                        ({rideDetail.conductor.total_viajes} viajes)
+                      </span>
+                      <span>
+                        • {rideDetail.vehiculo?.marca} {rideDetail.vehiculo?.modelo} ({rideDetail.vehiculo?.color})
+                      </span>
                     </div>
                     <div
                       className="text-xs font-mono font-black mt-1"
@@ -1644,15 +1728,17 @@ export function PassengerRideExperience({
           actorRole="PASAJERO"
           onClose={() => setShowCancelModal(false)}
           onConfirm={async (motivo) => {
+            const rideIdToCancel = ride.viaje_id;
+            // Liberación inmediata de UI (0ms de espera percibida)
+            setShowCancelModal(false);
+            setActiveRideId(null);
+            setRideDetail(null);
             await repo.cancelRide({
-              viaje_id: ride.viaje_id,
+              viaje_id: rideIdToCancel,
               actor_rol: "PASAJERO",
               actor_id: passenger.pasajero_id,
               motivo,
             });
-            setActiveRideId(null);
-            setRideDetail(null);
-            await refreshRideState();
           }}
         />
       )}

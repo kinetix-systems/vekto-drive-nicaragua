@@ -65,7 +65,8 @@ function createPinIcon(kind: "ORIGIN" | "DEST" | "DRIVER" | "STOP", stopIndex?: 
   });
 }
 
-const OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const OSM_TILE_PRIMARY = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const OSM_TILE_FALLBACK = "https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png";
 
 export default function InteractiveMap({
   center,
@@ -85,6 +86,7 @@ export default function InteractiveMap({
 }: InteractiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
 
   // Protege el zoom/paneo manual del usuario: NUNCA re-encuadra si el usuario hizo zoom o movió el mapa
@@ -119,9 +121,22 @@ export default function InteractiveMap({
       pinchZoom: true,
     } as L.MapOptions);
 
-    L.tileLayer(OSM_TILE_URL, {
+    const tiles = L.tileLayer(OSM_TILE_PRIMARY, {
       maxZoom: 19,
+      keepBuffer: 6,
+      updateWhenIdle: false,
     }).addTo(map);
+
+    let tileErrors = 0;
+    let switchedFallback = false;
+    tiles.on("tileerror", () => {
+      tileErrors++;
+      if (!switchedFallback && tileErrors >= 3) {
+        switchedFallback = true;
+        tiles.setUrl(OSM_TILE_FALLBACK);
+      }
+    });
+    tileLayerRef.current = tiles;
 
     // Si el usuario hace zoom o arrastra el mapa, respetamos su vista al 100%
     map.on("zoomstart", () => {
@@ -146,7 +161,8 @@ export default function InteractiveMap({
     layerGroupRef.current = group;
 
     const ro = new ResizeObserver(() => {
-      map.invalidateSize();
+      map.invalidateSize({ animate: false });
+      tileLayerRef.current?.redraw();
     });
     ro.observe(containerRef.current);
 
@@ -154,9 +170,21 @@ export default function InteractiveMap({
       ro.disconnect();
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       layerGroupRef.current = null;
     };
   }, []);
+
+  // Asegurar que el mapa siempre recargue sus mosaicos al cambiar de estado (ej. al cancelar un viaje)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const t = setTimeout(() => {
+      map.invalidateSize({ animate: false });
+      tileLayerRef.current?.redraw();
+    }, 120);
+    return () => clearTimeout(t);
+  }, [draggablePins]);
 
   // Re-centrar únicamente cuando el usuario cambia a otra ciudad
   const cityKey = `${center[0].toFixed(4)},${center[1].toFixed(4)}`;

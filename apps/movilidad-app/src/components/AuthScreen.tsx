@@ -143,22 +143,22 @@ export function AuthScreen({
             <div className="p-4 rounded-2xl bg-[#151E32]/80 border border-white/[0.08]">
               <Bike className="h-5 w-5 text-[#B4F000] mb-2" />
               <div className="text-xs font-display font-extrabold text-white">VEKTO MOTO</div>
-              <div className="text-lg font-display font-extrabold tabular-nums text-[#B4F000] mt-0.5">
-                C$20<span className="text-xs font-normal text-[#94A3B8]">/km</span>
+              <div className="text-xs font-semibold text-[#B4F000] mt-1">
+                Rápido y accesible
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-[#151E32]/80 border border-white/[0.08]">
               <Car className="h-5 w-5 text-[#10B981] mb-2" />
               <div className="text-xs font-display font-extrabold text-white">VEKTO AUTO</div>
-              <div className="text-lg font-display font-extrabold tabular-nums text-[#10B981] mt-0.5">
-                C$40<span className="text-xs font-normal text-[#94A3B8]">/km</span>
+              <div className="text-xs font-semibold text-[#10B981] mt-1">
+                Cómodo y seguro
               </div>
             </div>
             <div className="p-4 rounded-2xl bg-[#151E32]/80 border border-white/[0.08]">
               <Package className="h-5 w-5 text-[#0EA5E9] mb-2" />
               <div className="text-xs font-display font-extrabold text-white">VEKTO ENVÍOS</div>
-              <div className="text-lg font-display font-extrabold tabular-nums text-[#0EA5E9] mt-0.5">
-                C$20<span className="text-xs font-normal text-[#94A3B8]">/km</span>
+              <div className="text-xs font-semibold text-[#0EA5E9] mt-1">
+                Mandados al instante
               </div>
             </div>
           </div>

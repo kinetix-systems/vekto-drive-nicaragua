@@ -392,7 +392,7 @@ export function DriverOnboardingWizard({
                 >
                   {activeCities.map((c) => (
                     <option key={c.ciudad_id} value={c.ciudad_id}>
-                      {c.nombre_ciudad} (Moto C${c.precio_km_moto_nio}/km • Carro C${c.precio_km_carro_nio}/km)
+                      {c.nombre_ciudad}, Nicaragua
                     </option>
                   ))}
                 </select>

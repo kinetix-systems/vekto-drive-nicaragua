@@ -17,18 +17,44 @@ export const dynamic = "force-dynamic";
 const BLOB_PATH = "vekto-drive-live-db-v2.json";
 const LOCAL_FALLBACK_FILE = path.join(process.cwd(), ".vekto-cloud-local.json");
 
-// Cola de serialización por instancia para evitar condiciones de carrera locales
+// Cola de serialización por instancia + caché en memoria ultrarrápida para lecturas
 let writeQueue: Promise<unknown> = Promise.resolve();
 let lastAutoBackupTs = 0;
+let cachedCloudState: SandboxDatabaseState | null = null;
+let cachedCloudAt = 0;
+const READ_CACHE_TTL_MS = 2000;
 
-async function readCloudState(): Promise<SandboxDatabaseState> {
+const READ_ONLY_ACTIONS = new Set([
+  "getAppConfig",
+  "getDriverStatus",
+  "getAvailableRidesForDriver",
+  "getDriverPendingOffers",
+  "getRideDetail",
+  "getPublicTracking",
+  "getRideHistory",
+  "getTripMessages",
+  "getSupportTickets",
+  "getSupportMessages",
+  "getWalletSummary",
+  "getDashboardSnapshot",
+  "getDriverApprovalQueue",
+  "getCouponsAndLogs",
+]);
+
+async function readCloudState(preferCache = false): Promise<SandboxDatabaseState> {
+  if (preferCache && cachedCloudState && Date.now() - cachedCloudAt < READ_CACHE_TTL_MS) {
+    return cachedCloudState;
+  }
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     try {
       const result = await get(BLOB_PATH, { access: "private" });
       if (result && result.statusCode === 200 && result.stream) {
         const text = await new Response(result.stream).text();
         if (text && text.trim()) {
-          return JSON.parse(text) as SandboxDatabaseState;
+          const parsed = JSON.parse(text) as SandboxDatabaseState;
+          cachedCloudState = parsed;
+          cachedCloudAt = Date.now();
+          return parsed;
         }
       }
     } catch {
@@ -42,15 +68,22 @@ async function readCloudState(): Promise<SandboxDatabaseState> {
   // Respaldo de archivo compartido en desarrollo local sin token Blob
   try {
     const raw = await fs.readFile(LOCAL_FALLBACK_FILE, "utf8");
-    return JSON.parse(raw) as SandboxDatabaseState;
+    const parsed = JSON.parse(raw) as SandboxDatabaseState;
+    cachedCloudState = parsed;
+    cachedCloudAt = Date.now();
+    return parsed;
   } catch {
     const initial = createInitialSandboxState();
     await fs.writeFile(LOCAL_FALLBACK_FILE, JSON.stringify(initial, null, 2), "utf8").catch(() => {});
+    cachedCloudState = initial;
+    cachedCloudAt = Date.now();
     return initial;
   }
 }
 
 async function writeCloudState(state: SandboxDatabaseState): Promise<void> {
+  cachedCloudState = state;
+  cachedCloudAt = Date.now();
   const serialized = JSON.stringify(state);
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     await put(BLOB_PATH, serialized, {
@@ -190,9 +223,30 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Lecturas rápidas sin esperar cola de escrituras si hay caché caliente
+  if (READ_ONLY_ACTIONS.has(action)) {
+    try {
+      const state = await readCloudState(true);
+      const { data } = executeVektoAction(state, action, payload, token);
+      return NextResponse.json(
+        { ok: true, data, timestamp: new Date().toISOString() },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
+    } catch (err) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: err instanceof Error ? err.message : "Error consultando Vekto Cloud API.",
+          timestamp: new Date().toISOString(),
+        },
+        { status: 400 }
+      );
+    }
+  }
+
   // Serializar operaciones de escritura para consistencia estricta
   const task = writeQueue.then(async () => {
-    const state = await readCloudState();
+    const state = await readCloudState(false);
     const { data, mutated } = executeVektoAction(state, action, payload, token);
 
     if (mutated) {
