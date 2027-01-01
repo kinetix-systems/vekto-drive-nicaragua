@@ -66,7 +66,7 @@ async function readCloudState(preferCache = false): Promise<SandboxDatabaseState
   }
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     try {
-      const result = await get(BLOB_PATH, { access: "private" });
+      const result = await get(BLOB_PATH, { access: "private", useCache: false });
       if (result && result.statusCode === 200 && result.stream) {
         const text = await new Response(result.stream).text();
         if (text && text.trim()) {

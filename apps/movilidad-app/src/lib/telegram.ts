@@ -35,7 +35,7 @@ export async function resolveAdminChatId(): Promise<string> {
   if (cachedBoundChatId) return cachedBoundChatId;
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     try {
-      const res = await get(TELEGRAM_BINDING_BLOB, { access: "private" });
+      const res = await get(TELEGRAM_BINDING_BLOB, { access: "private", useCache: false });
       if (res && res.statusCode === 200 && res.stream) {
         const parsed = JSON.parse(await new Response(res.stream).text()) as { chat_id?: string };
         if (parsed.chat_id) {
