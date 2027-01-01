@@ -601,8 +601,8 @@ export function PassengerRideExperience({
       if (!document.hidden) refreshRideState(true);
     };
     document.addEventListener("visibilitychange", onVis);
-    // 1 sola petición rápida cada 2.5s cuando hay búsqueda/viaje activo; 10s en reposo
-    const pollMs = activeRideId ? 2500 : 10000;
+    // 1 sola petición rápida cada 3.5s cuando hay búsqueda/viaje activo; 20s en reposo (optimizado para consumo mínimo)
+    const pollMs = activeRideId ? 3500 : 20000;
     const poll = setInterval(() => refreshRideState(false), pollMs);
     return () => {
       unsub();

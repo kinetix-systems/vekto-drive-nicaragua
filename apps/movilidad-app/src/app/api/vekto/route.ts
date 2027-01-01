@@ -1,7 +1,4 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { get, put } from "@vercel/blob";
-import fs from "node:fs/promises";
-import path from "node:path";
 import {
   createInitialSandboxState,
   executeVektoAction,
@@ -15,6 +12,7 @@ import {
   type SupportTicket,
   type Vehicle,
 } from "@vekto/shared";
+import { cloudReadJson, cloudWriteJson, getActiveStorageEngine } from "@/lib/cloudStore";
 import {
   isTelegramConfigured,
   notifyNewDriverTelegram,
@@ -28,9 +26,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const BLOB_PATH = "vekto-drive-live-db-v2.json";
-const LOCAL_FALLBACK_FILE = path.join(process.cwd(), ".vekto-cloud-local.json");
 
-// Cola de serialización por instancia + caché en memoria ultrarrápida para lecturas
+// Cola de serialización por instancia + caché en memoria solo para getAppConfig
 let writeQueue: Promise<unknown> = Promise.resolve();
 let lastAutoBackupTs = 0;
 let cachedCloudState: SandboxDatabaseState | null = null;
@@ -64,56 +61,29 @@ async function readCloudState(preferCache = false): Promise<SandboxDatabaseState
   if (preferCache && cachedCloudState && Date.now() - cachedCloudAt < READ_CACHE_TTL_MS) {
     return cachedCloudState;
   }
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    try {
-      const result = await get(BLOB_PATH, { access: "private", useCache: false });
-      if (result && result.statusCode === 200 && result.stream) {
-        const text = await new Response(result.stream).text();
-        if (text && text.trim()) {
-          const parsed = JSON.parse(text) as SandboxDatabaseState;
-          cachedCloudState = parsed;
-          cachedCloudAt = Date.now();
-          return parsed;
-        }
-      }
-    } catch {
-      // Primera ejecución: inicializar base de datos en Blob
-    }
-    const initial = createInitialSandboxState();
-    await writeCloudState(initial);
-    return initial;
-  }
-
-  // Respaldo de archivo compartido en desarrollo local sin token Blob
-  try {
-    const raw = await fs.readFile(LOCAL_FALLBACK_FILE, "utf8");
-    const parsed = JSON.parse(raw) as SandboxDatabaseState;
-    cachedCloudState = parsed;
+  const existing = await cloudReadJson<SandboxDatabaseState>(BLOB_PATH);
+  if (existing && Array.isArray(existing.conductores)) {
+    cachedCloudState = existing;
     cachedCloudAt = Date.now();
-    return parsed;
+    return existing;
+  }
+  if (cachedCloudState) {
+    return cachedCloudState;
+  }
+  const initial = createInitialSandboxState();
+  try {
+    await writeCloudState(initial);
   } catch {
-    const initial = createInitialSandboxState();
-    await fs.writeFile(LOCAL_FALLBACK_FILE, JSON.stringify(initial, null, 2), "utf8").catch(() => {});
     cachedCloudState = initial;
     cachedCloudAt = Date.now();
-    return initial;
   }
+  return initial;
 }
 
 async function writeCloudState(state: SandboxDatabaseState): Promise<void> {
   cachedCloudState = state;
   cachedCloudAt = Date.now();
-  const serialized = JSON.stringify(state);
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    await put(BLOB_PATH, serialized, {
-      access: "private",
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: "application/json",
-    });
-    return;
-  }
-  await fs.writeFile(LOCAL_FALLBACK_FILE, serialized, "utf8").catch(() => {});
+  await cloudWriteJson(BLOB_PATH, state);
 }
 
 const REALTIME_SHEETS_SYNC_ACTIONS = new Set([
@@ -193,18 +163,11 @@ async function performCloudBackup(
   const nowSlug = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   let blobBackupPath: string | null = null;
 
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    try {
-      blobBackupPath = `backups/vekto-snapshot-${nowSlug}-${reason.toLowerCase()}.json`;
-      await put(blobBackupPath, JSON.stringify(state), {
-        access: "private",
-        addRandomSuffix: false,
-        allowOverwrite: true,
-        contentType: "application/json",
-      });
-    } catch {
-      blobBackupPath = null;
-    }
+  try {
+    blobBackupPath = `backups/vekto-snapshot-${nowSlug}-${reason.toLowerCase()}.json`;
+    await cloudWriteJson(blobBackupPath, state);
+  } catch {
+    blobBackupPath = null;
   }
 
   const sheetsWebhookSynced = await pushToGoogleSheetsWebhook(state);
@@ -221,7 +184,7 @@ export async function GET() {
     ok: true,
     data: {
       status: "ONLINE",
-      engine: process.env.BLOB_READ_WRITE_TOKEN ? "VERCEL_BLOB_CLOUD" : "LOCAL_FILE_CLOUD",
+      engine: getActiveStorageEngine(),
       backup_sheet_id: process.env.GOOGLE_SHEETS_BACKUP_ID || VEKTO_GOOGLE_SHEET_ID,
       backup_sheet_url: VEKTO_GOOGLE_SHEET_URL,
       sheets_webhook_active: Boolean(process.env.GOOGLE_SHEETS_BACKUP_WEBHOOK_URL),

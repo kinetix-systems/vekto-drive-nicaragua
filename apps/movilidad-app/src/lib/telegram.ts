@@ -3,8 +3,8 @@
 // Envía alertas en tiempo real al bot del Admin y permite revisar/aprobar/rechazar
 // ============================================================================
 
-import { get, put } from "@vercel/blob";
 import type { Driver, Passenger, SupportChatMessage, SupportTicket, Vehicle } from "@vekto/shared";
+import { cloudReadJson, cloudWriteJson } from "@/lib/cloudStore";
 
 export const TELEGRAM_BOT_USERNAME = "VektoDrive_bot";
 const ADMIN_PANEL_URL = "https://vekto-drive-app.vercel.app/admin";
@@ -33,19 +33,14 @@ export async function resolveAdminChatId(): Promise<string> {
   const envId = (process.env.TELEGRAM_ADMIN_CHAT_ID || "").trim();
   if (envId) return envId;
   if (cachedBoundChatId) return cachedBoundChatId;
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    try {
-      const res = await get(TELEGRAM_BINDING_BLOB, { access: "private", useCache: false });
-      if (res && res.statusCode === 200 && res.stream) {
-        const parsed = JSON.parse(await new Response(res.stream).text()) as { chat_id?: string };
-        if (parsed.chat_id) {
-          cachedBoundChatId = String(parsed.chat_id).trim();
-          return cachedBoundChatId;
-        }
-      }
-    } catch {
-      // aún no vinculado
+  try {
+    const parsed = await cloudReadJson<{ chat_id?: string }>(TELEGRAM_BINDING_BLOB);
+    if (parsed?.chat_id) {
+      cachedBoundChatId = String(parsed.chat_id).trim();
+      return cachedBoundChatId;
     }
+  } catch {
+    // aún no vinculado
   }
   return "";
 }
@@ -53,18 +48,10 @@ export async function resolveAdminChatId(): Promise<string> {
 export async function bindAdminChatId(chatId: string): Promise<void> {
   const clean = String(chatId).trim();
   cachedBoundChatId = clean;
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    await put(
-      TELEGRAM_BINDING_BLOB,
-      JSON.stringify({ chat_id: clean, bound_at: new Date().toISOString() }),
-      {
-        access: "private",
-        addRandomSuffix: false,
-        allowOverwrite: true,
-        contentType: "application/json",
-      }
-    );
-  }
+  await cloudWriteJson(TELEGRAM_BINDING_BLOB, {
+    chat_id: clean,
+    bound_at: new Date().toISOString(),
+  }).catch(() => {});
 }
 
 function escapeHtml(text: unknown): string {

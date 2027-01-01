@@ -296,8 +296,8 @@ export function DriverRadarExperience({
       if (!document.hidden) refreshRadar(true);
     };
     document.addEventListener("visibilitychange", onVis);
-    // 1 sola petición rápida cada 2.5s cuando está online o con viaje activo; 8s si está offline
-    const intervalMs = driver.online || activeRide ? 2500 : 8000;
+    // 1 sola petición rápida cada 4s cuando está online o con viaje activo; 18s si está offline (optimizado)
+    const intervalMs = driver.online || activeRide ? 4000 : 18000;
     const poll = setInterval(() => refreshRadar(false), intervalMs);
     return () => {
       unsub();

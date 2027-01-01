@@ -1,5 +1,4 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { get, put } from "@vercel/blob";
 import {
   createInitialSandboxState,
   executeVektoAction,
@@ -7,6 +6,7 @@ import {
   VEKTO_GOOGLE_SHEET_ID,
   type SandboxDatabaseState,
 } from "@vekto/shared";
+import { cloudReadJson, cloudWriteJson } from "@/lib/cloudStore";
 import {
   bindAdminChatId,
   buildDriverReviewMessage,
@@ -24,29 +24,13 @@ export const dynamic = "force-dynamic";
 const BLOB_PATH = "vekto-drive-live-db-v2.json";
 
 async function readLiveState(): Promise<SandboxDatabaseState> {
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    try {
-      const result = await get(BLOB_PATH, { access: "private", useCache: false });
-      if (result && result.statusCode === 200 && result.stream) {
-        const text = await new Response(result.stream).text();
-        if (text && text.trim()) return JSON.parse(text) as SandboxDatabaseState;
-      }
-    } catch {
-      // fallback
-    }
-  }
+  const existing = await cloudReadJson<SandboxDatabaseState>(BLOB_PATH);
+  if (existing && Array.isArray(existing.conductores)) return existing;
   return createInitialSandboxState();
 }
 
 async function writeLiveState(state: SandboxDatabaseState): Promise<void> {
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    await put(BLOB_PATH, JSON.stringify(state), {
-      access: "private",
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: "application/json",
-    });
-  }
+  await cloudWriteJson(BLOB_PATH, state);
 }
 
 async function syncSheetsAfterTelegramMutation(state: SandboxDatabaseState) {
