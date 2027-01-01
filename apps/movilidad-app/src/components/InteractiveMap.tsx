@@ -166,7 +166,13 @@ export default function InteractiveMap({
     });
     ro.observe(containerRef.current);
 
+    const initPaintTimer = setTimeout(() => {
+      map.invalidateSize({ animate: false });
+      tileLayerRef.current?.redraw();
+    }, 150);
+
     return () => {
+      clearTimeout(initPaintTimer);
       ro.disconnect();
       map.remove();
       mapRef.current = null;
@@ -372,10 +378,10 @@ export default function InteractiveMap({
   }
 
   return (
-    <div className={`relative ${className}`}>
+    <div className={className.includes("absolute") ? className : `relative ${className}`}>
       <div
         ref={containerRef}
-        className={`h-full w-full ${darkTiles ? "vekto-map-dark" : "vekto-map-light"}`}
+        className={`absolute inset-0 h-full w-full ${darkTiles ? "vekto-map-dark" : "vekto-map-light"}`}
       />
       {/* Controles limpios de Zoom (+ / -) y Centrar Ruta (respetan siempre el zoom manual) */}
       <div className="absolute right-3 top-14 z-[400] flex flex-col gap-1.5">

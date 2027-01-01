@@ -48,10 +48,12 @@ export function RatingModal({
     );
   }
 
-  async function handleSubmit() {
+  function handleSubmit() {
+    if (submitting) return;
     setSubmitting(true);
-    try {
-      await repo.rateRide({
+    // Enviar en segundo plano y cerrar al instante (0ms) para experiencia nativa fluida
+    repo
+      .rateRide({
         viaje_id: ride.viaje_id,
         de_rol: fromRole,
         de_id: fromId,
@@ -61,11 +63,9 @@ export function RatingModal({
         etiquetas: selectedTags,
         comentario: comment,
         bloquear_emparejamiento: blockPair,
-      });
-      onDone();
-    } finally {
-      setSubmitting(false);
-    }
+      })
+      .catch(() => {});
+    onDone();
   }
 
   return (

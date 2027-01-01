@@ -174,10 +174,12 @@ export function DriverRadarExperience({
   // Control anti-intermitencia: 1 sola petición en vuelo + versión monótona + detectores de sonido
   const inFlightRef = useRef(false);
   const lastVersionRef = useRef(0);
+  const finishedRideIdsRef = useRef<Set<string>>(new Set());
   const prevRideIdsRef = useRef<Set<string> | null>(null);
   const prevUnreadChatRef = useRef(0);
   const prevUnreadNotifRef = useRef(0);
   const prevActiveRideStatusRef = useRef<string | null>(null);
+  const [advancingStatus, setAdvancingStatus] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 1000);
@@ -268,8 +270,12 @@ export function DriverRadarExperience({
 
         if (bundle.available_rides) setAvailableRides(bundle.available_rides);
         if (bundle.pending_offers) setPendingOffers(bundle.pending_offers);
-        setActiveRide(bundle.active_ride || null);
-        setActivePassenger(bundle.active_ride_passenger || null);
+        const safeActiveRide =
+          bundle.active_ride && !finishedRideIdsRef.current.has(bundle.active_ride.viaje_id)
+            ? bundle.active_ride
+            : null;
+        setActiveRide(safeActiveRide);
+        setActivePassenger(safeActiveRide ? bundle.active_ride_passenger || null : null);
         setUnreadChat(nextUnreadChat);
         if (bundle.ride_history) setRideHistory(bundle.ride_history);
         if (bundle.expenses) setExpenses(bundle.expenses);
@@ -385,35 +391,78 @@ export function DriverRadarExperience({
   }
 
   async function handleAdvanceStatus(nextStatus: "CONDUCTOR_LLEGO" | "EN_CURSO" | "COMPLETADO") {
-    if (!activeRide) return;
+    if (!activeRide || advancingStatus) return;
     setPinError("");
+    const currentRide = activeRide;
+
+    if (nextStatus === "COMPLETADO") {
+      // Transición instantánea (0ms) para que nunca se sienta lento ni se quede pegado
+      finishedRideIdsRef.current.add(currentRide.viaje_id);
+      const isFreeNow =
+        isLaunchFree ||
+        Boolean(
+          driver.exento_comision_hasta &&
+            new Date(driver.exento_comision_hasta).getTime() > Date.now()
+        );
+      const optimisticDone: Ride = {
+        ...currentRide,
+        estado: "COMPLETADO",
+        modo_lanzamiento_aplicado: isFreeNow,
+        comision_pct_aplicada: isFreeNow ? 0 : currentRide.comision_pct_aplicada,
+        comision_cobrada_nio: isFreeNow ? 0 : currentRide.comision_cobrada_nio,
+        ganancia_neta_conductor_nio: isFreeNow
+          ? currentRide.precio_final_nio
+          : currentRide.ganancia_neta_conductor_nio,
+        completado_en: new Date().toISOString(),
+      };
+      playSound("RIDE_COMPLETED");
+      setActiveRide(null);
+      setCompletedRideToRate(optimisticDone);
+      setAdvancingStatus(true);
+      try {
+        const updated = await repo.updateRideStatus({
+          viaje_id: currentRide.viaje_id,
+          estado: "COMPLETADO",
+        });
+        setCompletedRideToRate((prev) =>
+          prev && prev.viaje_id === updated.viaje_id ? updated : prev
+        );
+        refreshRadar(true);
+      } catch (err) {
+        finishedRideIdsRef.current.delete(currentRide.viaje_id);
+        setCompletedRideToRate(null);
+        setActiveRide(currentRide);
+        setPinError(err instanceof Error ? err.message : "Error finalizando viaje");
+      } finally {
+        setAdvancingStatus(false);
+      }
+      return;
+    }
+
+    setAdvancingStatus(true);
     try {
       const updated = await repo.updateRideStatus({
-        viaje_id: activeRide.viaje_id,
+        viaje_id: currentRide.viaje_id,
         estado: nextStatus,
         pin_inicio: nextStatus === "EN_CURSO" ? pinInput : undefined,
       });
-      if (nextStatus === "COMPLETADO") {
-        playSound("RIDE_COMPLETED");
-        setCompletedRideToRate(updated);
-        setActiveRide(null);
-      } else {
-        if (nextStatus === "CONDUCTOR_LLEGO") playSound("DRIVER_ARRIVED");
-        if (nextStatus === "EN_CURSO") {
-          playSound("RIDE_ACCEPTED");
-          if (prefs.autoOpenNav && destNav) {
-            window.open(
-              prefs.navApp === "GOOGLE_MAPS" ? destNav.googleMapsUrl : destNav.wazeUrl,
-              "_blank",
-              "noopener,noreferrer"
-            );
-          }
+      if (nextStatus === "CONDUCTOR_LLEGO") playSound("DRIVER_ARRIVED");
+      if (nextStatus === "EN_CURSO") {
+        playSound("RIDE_ACCEPTED");
+        if (prefs.autoOpenNav && destNav) {
+          window.open(
+            prefs.navApp === "GOOGLE_MAPS" ? destNav.googleMapsUrl : destNav.wazeUrl,
+            "_blank",
+            "noopener,noreferrer"
+          );
         }
-        setActiveRide(updated);
       }
+      setActiveRide(updated);
       refreshRadar(true);
     } catch (err) {
       setPinError(err instanceof Error ? err.message : "Error actualizando estado");
+    } finally {
+      setAdvancingStatus(false);
     }
   }
 
@@ -538,9 +587,10 @@ export function DriverRadarExperience({
       {/* ================= TAB 1: MAPA FULL-SCREEN ESTILO UBER + RADAR INDRIVE ================= */}
       {activeTab === "MAPA" && (
         <div className="relative flex-1 min-h-[calc(100dvh-132px)] flex flex-col">
-          {/* Mapa Full-Screen estilo Uber */}
-          <div className="relative flex-1 min-h-[58vh] w-full">
+          {/* Mapa Full-Screen estilo Uber (altura definida garantizada para Leaflet) */}
+          <div className="relative w-full h-[56dvh] sm:h-[60dvh] min-h-[380px] overflow-hidden bg-slate-200 dark:bg-slate-900">
             <InteractiveMap
+              className="absolute inset-0 h-full w-full"
               center={[city.lat_centro, city.lng_centro]}
               origin={
                 activeRide
@@ -575,7 +625,6 @@ export function DriverRadarExperience({
               routeColor="#0EA5E9"
               darkTiles={!isLightTheme}
               draggablePins={false}
-              className="h-full w-full min-h-[58vh]"
             />
 
             {/* HUD Superior Estilo Uber: Ganancias Hoy + 30 Días 0% + Avatar Perfil */}
@@ -1225,8 +1274,10 @@ export function DriverRadarExperience({
               )}
             </div>
             <p className="text-[11px] text-[#94A3B8]">
-              {isLaunchFree
-                ? "Actualmente en periodo promocional sin comisión: cada córdoba de tus viajes es 100% tuyo."
+              {isLaunchFree ||
+              (driver.exento_comision_hasta &&
+                new Date(driver.exento_comision_hasta).getTime() > Date.now())
+                ? "Actualmente en periodo promocional sin comisión: cada córdoba de tus viajes es 100% tuyo y tu saldo permanece en C$0 hasta que se activen comisiones."
                 : `Billetera prepago activa. Saldo mínimo requerido: ${formatCordobas(wallet?.saldo_minimo_requerido_nio || 50)}.`}
             </p>
           </div>
@@ -1777,6 +1828,7 @@ export function DriverRadarExperience({
           onClose={() => setShowCancelModal(false)}
           onConfirm={async (motivo, reabrirParaOtros) => {
             const idToCancel = activeRide.viaje_id;
+            finishedRideIdsRef.current.add(idToCancel);
             setShowCancelModal(false);
             setActiveRide(null);
             await repo.cancelRide({

@@ -746,7 +746,9 @@ export function executeVektoAction(
           );
         }
         const city = state.config.ciudades.find((c) => c.ciudad_id === drv.ciudad_id);
-        const launchFree = city ? city.modo_lanzamiento_gratis : true;
+        const launchFree =
+          Boolean(state.config.global.modo_lanzamiento_global) ||
+          (city ? city.modo_lanzamiento_gratis : true);
         const isExempt =
           drv.exento_comision_hasta && new Date(drv.exento_comision_hasta).getTime() > Date.now();
         if (!launchFree && !isExempt && drv.saldo_billetera_nio < (city?.saldo_minimo_billetera_nio || 50)) {
@@ -1029,7 +1031,9 @@ export function executeVektoAction(
         const city = state.config.ciudades.find((c) => c.ciudad_id === ride.ciudad_id);
         const drv = state.conductores.find((d) => d.conductor_id === ride.conductor_id);
         const pax = state.pasajeros.find((p) => p.pasajero_id === ride.pasajero_id);
-        const launchFree = city ? city.modo_lanzamiento_gratis : true;
+        const launchFree =
+          Boolean(state.config.global.modo_lanzamiento_global) ||
+          (city ? city.modo_lanzamiento_gratis : true);
         const isExempt =
           drv?.exento_comision_hasta && new Date(drv.exento_comision_hasta).getTime() > Date.now();
         let pct = 0;
